@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { execFileSync } = require('child_process');
+const usage = require('./usage.js');
 
 const claudeBlock = process.argv[2];
 if (!claudeBlock) {
@@ -338,10 +339,31 @@ function section(out, title, extra) {
   out.push(C.head + C.bold + title.toUpperCase() + C.reset + (extra ? C.grey + '  ' + extra + C.reset : ''));
 }
 
+function usageLines(w) {
+  const u = usage.readUsage();
+  if (!u) return [];
+  const colour = { high: '\x1b[31m', mid: C.yellow, low: C.green, none: C.grey };
+  const line = (label, win, withDay) => {
+    if (!win) return null;
+    const pct = win.pct == null ? null : Math.max(0, Math.min(100, win.pct));
+    const filled = pct == null ? 0 : Math.round(pct / 10);
+    const bar = colour[usage.level(pct)] + '█'.repeat(filled) + C.grey + '░'.repeat(10 - filled) + C.reset;
+    const reset = usage.resetText(win, withDay);
+    return label + ' ' + bar + ' ' + usage.pctText(win).padStart(4) + (reset ? C.grey + '  ' + trunc(reset, w - 20) + C.reset : '');
+  };
+  return [
+    C.head + C.bold + 'CLAUDE PLAN' + C.reset + C.grey + '  updated ' + usage.ago(u.at) + C.reset,
+    line('5h', u.five, false),
+    line('7d', u.week, true),
+    C.grey + '─'.repeat(Math.min(w, 60)) + C.reset,
+    '',
+  ].filter(l => l !== null);
+}
+
 function render() {
   const d = cur.data;
   const w = width();
-  const out = [];
+  const out = usageLines(w);
   const st = readState();
 
   out.push(C.bold + trunc(d.customTitle || d.title || 'Claude session', w) + C.reset);

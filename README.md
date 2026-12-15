@@ -1,8 +1,13 @@
 # rex-pane
 
-A side panel for [Claude Code](https://claude.com/claude-code) sessions running in [Rex](https://www.superlogical.com/rex). It sits on the right of the Claude pane and keeps the key facts about the conversation in view:
+A side panel for [Claude Code](https://claude.com/claude-code) sessions running in [Rex](https://www.superlogical.com/rex). It sits on the right of the Claude pane and keeps the key facts about the conversation in view, under your Claude plan usage. The usage also goes to the macOS menu bar, so you see it outside Rex too.
 
 ```
+ CLAUDE PLAN  updated just now
+ 5h ██░░░░░░░░  18%  resets in 3h 31m (14:10)
+ 7d █░░░░░░░░░   6%  resets in 3d 2h (Fri 18 Dec 12:00)
+ ────────────────────────────────────────────────────────────
+
  fix-login-redirect
  Login redirect loops after SSO
  since 09:12 (1h 40m) · 7 prompts
@@ -27,6 +32,7 @@ A side panel for [Claude Code](https://claude.com/claude-code) sessions running 
  ● uncommitted  ✓ committed · q close
 ```
 
+- **Claude plan**: how much of the 5-hour window and the weekly limit you've used, and when each resets. The bar turns yellow from 50% and red from 80%. It's the same in every panel.
 - **Title**: the `/rename` name if the session has one, then Claude's own title for it.
 - **Session**: start time, how long it has run, prompts, last activity, context and output tokens, and the model.
 - **Topic and latest prompt**: your first prompt and your most recent one.
@@ -40,24 +46,32 @@ A side panel for [Claude Code](https://claude.com/claude-code) sessions running 
 - **On its own**: when a Claude session starts in a Rex pane at least 200 columns wide, the panel opens beside it. It follows the new conversation after `/clear` and closes when Claude exits.
 - **With a key**: <kbd>Shift</kbd>+<kbd>Cmd</kbd>+<kbd>I</kbd> opens or closes the panel for the Claude session in the current tab, at any width. The command palette has it as "Toggle Claude Conversation Panel". Press <kbd>q</kbd> in the panel to close it.
 
+## Plan usage in the menu bar
+
+With [SwiftBar](https://swiftbar.app) installed, the menu bar shows `5h 18% · 7d 6%`, in yellow or red as you near a limit. Click it for the reset times. It updates every 30 seconds.
+
 ## Install
 
 You need Rex 1.0 or later, Claude Code, Node.js, `jq` and `git`.
 
 ```sh
 git clone <this repo> ~/Dev/rex-pane
-~/Dev/rex-pane/install.sh
+~/Dev/rex-pane/install.sh                  # or --with-swiftbar to install SwiftBar with Homebrew first
 ```
 
 The script:
 
-1. links `panel.js` and `rex-panel.sh` into `~/.claude/rex-panel/`, so a `git pull` updates the installed panel;
+1. links `panel.js`, `rex-panel.sh`, `usage.js` and `statusline.sh` into `~/.claude/rex-panel/`, so a `git pull` updates the installed panel;
 2. adds a SessionStart and a SessionEnd hook to `~/.claude/settings.json` (from `config/claude-settings.json`);
-3. adds the `claude_panel` action and its key to Rex's `init.lua` (from `config/init.lua`, between `-- >>> rex-pane` and `-- <<< rex-pane`), then reloads the Rex config.
+3. wraps your status line: `statusLine.command` becomes `statusline.sh`, which saves the plan usage and then runs your own command (kept in `~/.claude/rex-panel/statusline-inner`), so the status line looks the same;
+4. adds the `claude_panel` action and its key to Rex's `init.lua` (from `config/init.lua`, between `-- >>> rex-pane` and `-- <<< rex-pane`), then reloads the Rex config;
+5. if SwiftBar is installed, links `swiftbar/claude-usage.30s.sh` into its plugin folder (setting the folder to `~/.config/swiftbar/plugins` if SwiftBar has none yet).
+
+If your Homebrew belongs to another account, `--with-swiftbar` can't install SwiftBar. Install it from that account (`brew install --cask swiftbar`) or download it from [swiftbar.app](https://swiftbar.app) into `~/Applications`, then run `./install.sh` again.
 
 It keeps a copy of each file it changes the first time (`*.bak-rex-pane`), and you can run it again: it replaces what an earlier install added. Claude sessions that were already running don't have the hooks; exit and run `claude --continue` in the same pane.
 
-To remove everything: `./install.sh --uninstall`.
+To remove everything, and put your status line back: `./install.sh --uninstall`.
 
 ## Settings
 
@@ -75,6 +89,7 @@ To use another key, change `shift+cmd+i` in `config/init.lua` and run `./install
 - `rex-panel.sh hook-start` runs when a Claude session starts. It writes the session's transcript path and working directory to `~/.claude/rex-panel/state/<block>.json`, keyed by the Rex pane (`$REX_BLOCK`), and opens the panel if the pane is wide enough. Outside Rex it does nothing.
 - `panel.js <block>` reads that state file and the transcript (`~/.claude/projects/…/<session>.jsonl`) incrementally, and redraws once a second when something changed. It runs `git` in each repository the session edited or committed to, to check which edited files still have changes.
 - **Commits** come from the transcript, not from `git log` alone: the panel finds each `git commit` the session ran, reads the subject from the command (`-m` or a heredoc) and looks for a commit with that subject made after the call. A commit with no subject in its command is matched by time instead. That keeps other sessions' commits to the same repository out. It follows `cd` and `git -C` in the command, so commits to another repository count too, shown with that repository's name.
+- **Plan usage**: Claude Code sends the 5-hour and weekly usage (`rate_limits`) to the status line each time it updates it. `statusline.sh` saves the latest to `~/.claude/rex-panel/usage.json`, from whichever session updated last, since they all share the account's limits. `usage.js` reads it for the panel and the menu bar, and falls back to ccstatusline's cache (`~/.cache/ccstatusline/usage*.json`) when that is newer. When a window's reset time has passed, it shows 0% until fresh figures arrive. `node usage.js` prints what it has.
 - `rex-panel.sh hook-end` closes the panel when Claude exits (but not on `/clear`). The panel also closes itself if the Claude pane disappears.
 - `rex-panel.sh toggle <block>` is what the key runs. It works from the Claude pane, the panel, or another pane in the same tab.
 
@@ -90,3 +105,4 @@ To use another key, change `shift+cmd+i` in `config/init.lua` and run `./install
 - Files changed by shell commands (`sed`, `mv`, scripts) only show up when Claude Code records them as edits.
 - A commit amended or rebased into a different subject is no longer matched.
 - Subagent work isn't counted.
+- The plan usage is only as fresh as the last status line update in any Claude session, so it goes stale when none is running. The "updated" time shows how old it is, and usage from claude.ai or the desktop app shows up only at the next update.
