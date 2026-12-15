@@ -47,7 +47,7 @@ A side panel for [Claude Code](https://claude.com/claude-code) sessions running 
 
 A pixel-art dinosaur and ladybug, drawn with half-block characters in full colour, act out what Claude is doing:
 
-- **Claude is working**: the dino paces about and the ladybug buzzes around it, with the odd remark ("on it!", "beep boop", "coffee?").
+- **Claude is working**: the dino paces about and the ladybug buzzes around it, with the odd remark ("on it!", "beep boop", "coffee?") in a speech bubble: bold white text on dark green for the dino and dark red for the ladybug, with a tail pointing at whoever is talking.
 - **Claude needs you** (a permission, a question or a login): both run to the edge next to Claude, jump and call out ("psst! Claude needs a yes", "Claude has a question!") with a flashing `!`.
 - **A turn finishes**: "all done!" and a high five.
 - **You send a prompt**: "ooh, a new task!"

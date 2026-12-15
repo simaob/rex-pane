@@ -433,10 +433,7 @@ function draw(s) {
   const bg = c => `\x1b[48;2;${c[0]};${c[1]};${c[2]}m`;
   const RESET = '\x1b[0m';
 
-  const lines = [];
-  // Bubbles: ladybug on the top row, dino on the second.
-  lines.push(bubbleLine(s.bug, BUG_W, w, [226, 54, 54]));
-  lines.push(bubbleLine(d, DINO_W, w, [70, 140, 52]));
+  const lines = bubbleRows(s, w);
 
   for (let row = 0; row < CANVAS_ROWS; row++) {
     let line = '';
@@ -457,13 +454,55 @@ function draw(s) {
   lines.push(ground);
   return lines;
 
-  function bubbleLine(a, spriteW, width, colour) {
-    if (!a.bubble) return '';
-    const t = ' ' + a.bubble.text + ' ';
-    const centre = Math.round(a.x + spriteW / 2);
-    const start = clamp(centre - Math.floor(t.length / 2), 0, Math.max(0, width - t.length));
-    return ' '.repeat(start) + bg(colour) + '\x1b[97m' + t.slice(0, width) + RESET;
+}
+
+// Speech bubbles: three rows (a rounded cap, the text, a cap with a tail pointing at the
+// speaker), bold white text on a dark fill. Both buddies can talk at once: the second
+// bubble moves aside when they would overlap.
+const BUBBLE = { dino: [46, 125, 50], bug: [198, 40, 40] };
+
+function bubbleRows(s, w) {
+  const cells = [0, 1, 2].map(() => new Array(w).fill(null)); // null = blank
+  const placed = [];
+  const speakers = [
+    { a: s.dino, spriteW: DINO_W, colour: BUBBLE.dino },
+    { a: s.bug, spriteW: BUG_W, colour: BUBBLE.bug },
+  ].filter(x => x.a.bubble);
+
+  for (const sp of speakers) {
+    const text = '  ' + sp.a.bubble.text + '  ';
+    const len = Math.min([...text].length, w);
+    const centre = Math.round(sp.a.x + sp.spriteW / 2);
+    let start = clamp(centre - Math.floor(len / 2), 0, Math.max(0, w - len));
+    for (const p of placed) {
+      if (start < p.end + 1 && start + len > p.start - 1) {
+        const right = p.end + 1, left = p.start - 1 - len;
+        start = right + len <= w ? right : left >= 0 ? left : start;
+      }
+    }
+    placed.push({ start, end: start + len });
+    const chars = [...text].slice(0, len);
+    for (let i = 0; i < len; i++) {
+      cells[0][start + i] = { ch: '▄', fg: sp.colour };
+      cells[1][start + i] = { ch: chars[i], fg: [255, 255, 255], bg: sp.colour, bold: true };
+      cells[2][start + i] = { ch: '▀', fg: sp.colour };
+    }
+    // Round the corners, and point the tail at the speaker.
+    cells[0][start] = { ch: '▗', fg: sp.colour };
+    cells[0][start + len - 1] = { ch: '▖', fg: sp.colour };
+    cells[2][start] = { ch: '▝', fg: sp.colour };
+    cells[2][start + len - 1] = { ch: '▘', fg: sp.colour };
+    const tail = clamp(centre, start + 1, start + len - 2);
+    cells[2][tail] = { ch: centre < start + len / 2 ? '▛' : '▜', fg: sp.colour };
   }
+
+  return cells.map(row => row.map(c => {
+    if (!c) return ' ';
+    let esc = '\x1b[38;2;' + c.fg.join(';') + 'm';
+    if (c.bg) esc += '\x1b[48;2;' + c.bg.join(';') + 'm';
+    if (c.bold) esc += '\x1b[1m';
+    return esc + c.ch + '\x1b[0m';
+  }).join(''));
 }
 
 module.exports = { createScene, dinoSprite, bugSprite, PALETTE, CANVAS_ROWS };
