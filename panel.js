@@ -7,7 +7,8 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { execFileSync } = require('child_process');
+const { execFileSync, execFile } = require('child_process');
+const { createScene } = require('./buddies.js');
 const usage = require('./usage.js');
 
 const claudeBlock = process.argv[2];
@@ -437,17 +438,50 @@ function render() {
   }
 
   out.push('');
-  out.push(C.grey + C.dim + trunc((gitCache.roots.size ? '● uncommitted  ✓ committed · ' : '') + 'q close', w) + C.reset);
+  out.push(C.grey + C.dim + trunc((gitCache.roots.size ? '● uncommitted  ✓ committed · ' : '') + 'q close · b buddies', w) + C.reset);
 
-  const rows = process.stdout.rows || 40;
-  const lines = out.slice(0, rows - 1).map(l => ' ' + l);
-  const frame = '\x1b[H' + lines.join('\x1b[K\n') + '\x1b[K\x1b[J';
-  if (frame !== lastFrame) { process.stdout.write(frame); lastFrame = frame; }
+  contentLines = out;
+  if (!onceMode) draw();
   void st;
 }
-let lastFrame = '';
+
+// ---------- screen: content on top, buddies at the bottom ----------
+
+const scene = createScene();
+let buddiesOn = process.env.REX_PANEL_BUDDIES !== '0';
+let contentLines = [];
+let screen = [];
+const onceMode = process.argv[3] === '--once';
+
+function sceneVisible() { return buddiesOn && (process.stdout.rows || 40) >= 24; }
+
+function draw() {
+  const rows = process.stdout.rows || 40;
+  let lines;
+  if (sceneVisible()) {
+    const sceneLines = scene.render(width());
+    const contentRows = rows - sceneLines.length;
+    lines = contentLines.slice(0, contentRows).map(l => ' ' + l);
+    while (lines.length < contentRows) lines.push('');
+    lines = lines.concat(sceneLines.map(l => ' ' + l));
+  } else {
+    lines = contentLines.slice(0, rows - 1).map(l => ' ' + l);
+  }
+  // Rewrite only the lines that changed, in one synchronized update.
+  let buf = '';
+  for (let i = 0; i < Math.max(lines.length, screen.length); i++) {
+    const l = lines[i] ?? '';
+    if (l !== screen[i]) buf += '\x1b[' + (i + 1) + ';1H' + l + '\x1b[K';
+  }
+  if (buf) process.stdout.write('\x1b[?2026h' + buf + '\x1b[?2026l');
+  screen = lines;
+}
+
+function redrawAll() { screen = []; process.stdout.write('\x1b[H\x1b[2J'); render(); }
 
 // ---------- main loop ----------
+
+let lastPrompts = null, lastCommits = null;
 
 function tick(force) {
   const st = readState();
@@ -455,17 +489,30 @@ function tick(force) {
   const changed = st.transcript_path ? readTranscript(st.transcript_path) : false;
   if (!cur.data.cwd && st.cwd) cur.data.cwd = st.cwd;
   refreshGit(cur.data, changed || force);
+  // Tell the buddies about new prompts and commits (not the ones there at start).
+  const prompts = cur.data.prompts, commits = gitCache.commits.length;
+  if (lastPrompts !== null && prompts > lastPrompts) scene.event('prompt');
+  if (lastCommits !== null && commits > lastCommits) scene.event('commit');
+  lastPrompts = prompts; lastCommits = commits;
   render();
 }
 
+// Claude reports its state to Rex (OSC 7501): working, blocked, done, idle or error.
 let lastAlive = Date.now();
-function checkAlive() {
-  try {
-    execFileSync(REX, ['block', 'inspect', claudeBlock, '--json'], { stdio: 'ignore', timeout: 5000 });
+let polling = false;
+function pollStatus() {
+  if (polling) return;
+  polling = true;
+  execFile(REX, ['block', 'call', '-b', claudeBlock, 'program_status'], { timeout: 4000 }, (err, stdout) => {
+    polling = false;
+    if (err) { if (Date.now() - lastAlive > 20000) quit(0); return; }
     lastAlive = Date.now();
-  } catch {
-    if (Date.now() - lastAlive > 20000) quit(0);
-  }
+    try {
+      const recs = (JSON.parse(stdout).records || []).filter(r => (r.effective_app || r.app || '').startsWith('claude'));
+      const root = recs.find(r => !r.id) || recs[0];
+      scene.setStatus(root ? root.state : 'idle', root && root.kind);
+    } catch { /* ignore */ }
+  });
 }
 
 function quit(code) {
@@ -473,16 +520,15 @@ function quit(code) {
   process.exit(code);
 }
 
-if (process.argv[3] === '--once') {
-  // Debug: print one frame for a transcript and exit. Usage: panel.js x --once <transcript.jsonl>
+if (onceMode) {
+  // Debug: print the content for a transcript and exit. Usage: panel.js x --once <transcript.jsonl>
   readTranscript(process.argv[4]);
   refreshGit(cur.data, true);
-  const save = process.stdout.write.bind(process.stdout);
-  process.stdout.write = f => save(f.replace(/^\x1b\[H/, '').replace(/\x1b\[K|\x1b\[J/g, '') + '\n');
   render();
+  console.log(contentLines.map(l => ' ' + l).join('\n'));
   process.exit(0);
 }
-process.stdout.write('\x1b[?1049h\x1b[?25l');
+process.stdout.write('\x1b[?1049h\x1b[?25l\x1b[2J');
 claimPanel();
 if (process.stdin.isTTY) {
   process.stdin.setRawMode(true);
@@ -494,12 +540,21 @@ if (process.stdin.isTTY) {
       quit(0);
     }
     if (k === 'r') { gitCache.key = ''; tick(true); }
+    if (k === 'b') { buddiesOn = !buddiesOn; redrawAll(); }
   });
 }
-process.stdout.on('resize', () => { lastFrame = ''; render(); });
+process.stdout.on('resize', redrawAll);
 process.on('SIGTERM', () => quit(0));
 process.on('SIGHUP', () => quit(0));
 
 tick(true);
+pollStatus();
 setInterval(() => tick(false), 1000);
-setInterval(checkAlive, 15000);
+setInterval(pollStatus, 1000);
+let lastFrameAt = Date.now();
+setInterval(() => {
+  const now = Date.now();
+  scene.update((now - lastFrameAt) / 1000);
+  lastFrameAt = now;
+  if (sceneVisible()) draw();
+}, 100);

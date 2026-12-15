@@ -41,6 +41,22 @@ A side panel for [Claude Code](https://claude.com/claude-code) sessions running 
 - **Files edited**: ● still uncommitted, ✓ committed, ✎ outside the repository.
 - **Google files changed**: a count of the Google Slides, Sheets, Docs or Drive files the session changed through the Google connectors, when it has any.
 - **Tasks**: the session's todo list, when it has one.
+- **Buddies**: a little dinosaur and a ladybug live at the bottom of the panel (see below).
+
+## The buddies
+
+A pixel-art dinosaur and ladybug, drawn with half-block characters in full colour, act out what Claude is doing:
+
+- **Claude is working**: the dino paces about and the ladybug buzzes around it, with the odd remark ("on it!", "beep boop", "coffee?").
+- **Claude needs you** (a permission, a question or a login): both run to the edge next to Claude, jump and call out ("psst! Claude needs a yes", "Claude has a question!") with a flashing `!`.
+- **A turn finishes**: "all done!" and a high five.
+- **You send a prompt**: "ooh, a new task!"
+- **The session commits**: a jump for joy and confetti.
+- **Claude hits an error**: the dino gets dizzy.
+- **Idle**: they play: ball (until the dino takes one on the nose), the ladybug perching on the dino's nose until it sneezes, chases, roars and dance breaks.
+- **Idle for 5 minutes**: they fall asleep, the ladybug on the dino's back, z's floating up.
+
+They need a pane at least 24 rows tall. Press <kbd>b</kbd> in the panel to hide or show them. They read Claude's state from Rex (`rex block call program_status`, which Claude Code reports with the Program Status protocol, OSC 7501) once a second, and animate at 10 frames a second, redrawing only the lines that change.
 
 ## How it opens
 
@@ -84,6 +100,8 @@ Set these in the environment Claude Code runs in:
 | --- | --- | --- |
 | `REX_PANEL_MIN_COLS` | `200` | The pane width, in columns, from which the panel opens on its own. |
 | `REX_PANEL_RATIO` | `26` | The panel's share of the width, in percent. |
+| `REX_PANEL_BUDDIES` | `1` | `0` starts the panel without the buddies (<kbd>b</kbd> still shows them). |
+| `REX_PANEL_SLEEP_MIN` | `5` | Minutes of idling before the buddies fall asleep. |
 
 To use another key, change `shift+cmd+i` in `config/init.lua` and run `./install.sh` again.
 
