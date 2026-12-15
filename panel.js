@@ -82,6 +82,21 @@ function commitSubject(cmd) {
   return null;
 }
 
+// The directory a commit command runs in: follows each cd before it, then git -C.
+function commitDir(cmd, cwd) {
+  const m = cmd.match(/(?:^|[;&|\n(]\s*)git((?:\s+-[Cc]\s+\S+)*)\s+commit\b/);
+  if (!m) return null;
+  const expand = (p, from) => path.resolve(from, p.replace(/^["']|["']$/g, '')
+    .replace(/^~(?=\/|$)/, os.homedir()).replace(/^\$\{?HOME\}?/, os.homedir()));
+  let dir = cwd || os.homedir();
+  for (const cd of cmd.slice(0, m.index + 1).matchAll(/(?:^|[;&|\n(]\s*)cd\s+("[^"]*"|'[^']*'|[^\s;&|)]+)/g)) {
+    if (cd[1].includes('$(') || cd[1] === '-') return null;  // can't tell where that goes
+    dir = expand(cd[1], dir);
+  }
+  for (const c of m[1].matchAll(/-C\s+(\S+)/g)) dir = expand(c[1], dir);
+  return dir;
+}
+
 const GOOGLE_WRITE = /^mcp__claude_ai_Google_([A-Za-z]+)__(update|append|create|batch_clear|insert|copy|trash|delete)/;
 
 function ingest(e, d) {
@@ -144,7 +159,7 @@ function ingest(e, d) {
           d.todos = inp.todos.map(t => ({ content: t.content || t.subject || '', status: t.status }));
         } else if (c.name === 'Bash' && typeof inp.command === 'string' &&
                    /(?:^|[;&|\n(]\s*)git(?:\s+-[Cc]\s+\S+)*\s+commit\b/.test(inp.command)) {
-          d.commitCalls.set(c.id, { start: ts, end: null, subject: commitSubject(inp.command) });
+          d.commitCalls.set(c.id, { start: ts, end: null, subject: commitSubject(inp.command), dir: commitDir(inp.command, d.cwd) });
         } else {
           const g = c.name && c.name.match(GOOGLE_WRITE);
           if (g) {
@@ -183,49 +198,83 @@ function readTranscript(p) {
 
 // ---------- git ----------
 
-let gitCache = { at: 0, key: '', commits: [], dirty: new Set(), root: null };
+let gitCache = { at: 0, key: '', commits: [], dirty: new Set(), root: null, roots: new Set() };
 
 function git(cwd, args) {
   return execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 });
 }
 
-function refreshGit(d, force) {
-  const cwd = d.cwd;
-  if (!cwd) return;
-  const key = cwd + '|' + d.commitCalls.size + '|' + d.files.size;
-  if (!force && key === gitCache.key && Date.now() - gitCache.at < 10000) return;
-  gitCache = { at: Date.now(), key, commits: [], dirty: new Set(), root: null };
-  let root;
-  try { root = git(cwd, ['rev-parse', '--show-toplevel']).trim(); } catch { return; }
-  gitCache.root = root;
+const rootCache = new Map();
+function rootOf(dir) {
+  if (!dir) return null;
+  if (rootCache.has(dir)) return rootCache.get(dir);
+  let r = null;
+  try { r = git(dir, ['rev-parse', '--show-toplevel']).trim() || null; } catch { /* not a repo */ }
+  if (r) rootCache.set(dir, r);
+  return r;
+}
 
-  try {
-    for (const line of git(root, ['status', '--porcelain', '-uall']).split('\n')) {
-      if (line.length > 3) gitCache.dirty.add(path.join(root, line.slice(3).replace(/^.* -> /, '')));
-    }
-  } catch { /* ignore */ }
-
-  if (!d.commitCalls.size || !d.start) return;
-  const since = new Date(d.start - 120000).toISOString();
+function matchCommits(root, calls, since) {
   let log = [];
   try {
     log = git(root, ['log', '--all', '--since=' + since, '--format=%h%x09%ct%x09%s']).split('\n')
       .filter(Boolean).map(l => { const [h, ct, ...s] = l.split('\t'); return { hash: h, t: +ct * 1000, subject: s.join('\t') }; });
-  } catch { return; }
+  } catch { return []; }
   const used = new Set();
   const out = [];
-  const calls = [...d.commitCalls.values()].sort((a, b) => a.start - b.start);
-  for (const c of calls) {
-    if (c.failed) continue;
+  for (const c of calls.sort((a, b) => a.start - b.start)) {
     const end = (c.end || Date.now()) + 30000;
     const startT = c.start - 5000;
     let hit = null;
     if (c.subject) hit = log.find(x => !used.has(x.hash) && x.subject === c.subject && x.t >= startT - 60000);
     if (!hit && !c.subject) hit = log.find(x => !used.has(x.hash) && x.t >= startT && x.t <= end);
-    if (hit) { used.add(hit.hash); out.push(hit); }
+    if (hit) { used.add(hit.hash); out.push({ ...hit }); }
     else if (c.end && c.subject) out.push({ hash: null, t: c.start, subject: c.subject });
   }
-  gitCache.commits = out.sort((a, b) => a.t - b.t);
+  return out;
+}
+
+function refreshGit(d, force) {
+  if (!d.cwd) return;
+  const key = d.cwd + '|' + d.commitCalls.size + '|' + d.files.size;
+  if (!force && key === gitCache.key && Date.now() - gitCache.at < 10000) return;
+  const root = rootOf(d.cwd);
+  const roots = new Set(root ? [root] : []);
+  gitCache = { at: Date.now(), key, commits: [], dirty: new Set(), root, roots };
+
+  // Repositories holding the files the session edited.
+  for (const dir of new Set([...d.files.keys()].map(f => path.dirname(f)))) {
+    if (fs.existsSync(dir)) { const r = rootOf(dir); if (r) roots.add(r); }
+  }
+  // Repositories the session committed to (cd X && git commit, git -C X commit).
+  const callsByRoot = new Map();
+  for (const c of d.commitCalls.values()) {
+    if (c.failed) continue;
+    const r = rootOf(c.dir && fs.existsSync(c.dir) ? c.dir : d.cwd);
+    if (!r) continue;
+    roots.add(r);
+    if (!callsByRoot.has(r)) callsByRoot.set(r, []);
+    callsByRoot.get(r).push(c);
+  }
+
+  for (const r of roots) {
+    try {
+      for (const line of git(r, ['status', '--porcelain', '-uall']).split('\n')) {
+        if (line.length > 3) gitCache.dirty.add(path.join(r, line.slice(3).replace(/^.* -> /, '')));
+      }
+    } catch { /* ignore */ }
+  }
+
+  if (!d.start) return;
+  const since = new Date(d.start - 120000).toISOString();
+  const commits = [];
+  for (const [r, calls] of callsByRoot) {
+    for (const c of matchCommits(r, calls, since)) {
+      c.repo = r === root ? null : path.basename(r);
+      commits.push(c);
+    }
+  }
+  gitCache.commits = commits.sort((a, b) => a.t - b.t);
 }
 
 // ---------- rendering ----------
@@ -335,15 +384,16 @@ function render() {
     if (commits.length > maxCommits) out.push(C.grey + '  + ' + (commits.length - maxCommits) + ' earlier' + C.reset);
     for (const c of commits.slice(-maxCommits)) {
       const h = c.hash ? C.yellow + c.hash + C.reset : C.grey + '???????' + C.reset;
-      out.push(h + ' ' + trunc(c.subject, w - 8));
+      const repo = c.repo ? C.cyan + c.repo + C.reset + ' ' : '';
+      out.push(h + ' ' + repo + trunc(c.subject, w - 8 - (c.repo ? c.repo.length + 1 : 0)));
     }
   }
 
   if (d.files.size) {
     const files = [...d.files.entries()];
-    const inRepo = f => !!root && f.startsWith(root + '/');
+    const inRepo = f => [...gitCache.roots].some(r => f.startsWith(r + '/'));
     const dirtyCount = files.filter(([f]) => gitCache.dirty.has(f)).length;
-    section(out, 'Files edited', files.length + (root ? ' · ' + dirtyCount + ' uncommitted' : ''));
+    section(out, 'Files edited', files.length + (gitCache.roots.size ? ' · ' + dirtyCount + ' uncommitted' : ''));
     const base = root || d.cwd || '';
     const maxShow = 12;
     for (const [f, n] of files.slice(-maxShow)) {
@@ -363,7 +413,7 @@ function render() {
   }
 
   out.push('');
-  out.push(C.grey + C.dim + trunc((root ? '● uncommitted  ✓ committed · ' : '') + 'q close', w) + C.reset);
+  out.push(C.grey + C.dim + trunc((gitCache.roots.size ? '● uncommitted  ✓ committed · ' : '') + 'q close', w) + C.reset);
 
   const rows = process.stdout.rows || 40;
   const lines = out.slice(0, rows - 1).map(l => ' ' + l);

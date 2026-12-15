@@ -73,8 +73,8 @@ To use another key, change `shift+cmd+i` in `config/init.lua` and run `./install
 ## How it works
 
 - `rex-panel.sh hook-start` runs when a Claude session starts. It writes the session's transcript path and working directory to `~/.claude/rex-panel/state/<block>.json`, keyed by the Rex pane (`$REX_BLOCK`), and opens the panel if the pane is wide enough. Outside Rex it does nothing.
-- `panel.js <block>` reads that state file and the transcript (`~/.claude/projects/…/<session>.jsonl`) incrementally, and redraws once a second when something changed. It runs `git` in the session's directory to check which edited files still have changes.
-- **Commits** come from the transcript, not from `git log` alone: the panel finds each `git commit` the session ran, reads the subject from the command (`-m` or a heredoc) and looks for a commit with that subject made after the call. A commit with no subject in its command is matched by time instead. That keeps other sessions' commits to the same repository out.
+- `panel.js <block>` reads that state file and the transcript (`~/.claude/projects/…/<session>.jsonl`) incrementally, and redraws once a second when something changed. It runs `git` in each repository the session edited or committed to, to check which edited files still have changes.
+- **Commits** come from the transcript, not from `git log` alone: the panel finds each `git commit` the session ran, reads the subject from the command (`-m` or a heredoc) and looks for a commit with that subject made after the call. A commit with no subject in its command is matched by time instead. That keeps other sessions' commits to the same repository out. It follows `cd` and `git -C` in the command, so commits to another repository count too, shown with that repository's name.
 - `rex-panel.sh hook-end` closes the panel when Claude exits (but not on `/clear`). The panel also closes itself if the Claude pane disappears.
 - `rex-panel.sh toggle <block>` is what the key runs. It works from the Claude pane, the panel, or another pane in the same tab.
 
