@@ -1,0 +1,431 @@
+#!/usr/bin/env node
+// Conversation panel for a Claude Code session running in a Rex pane.
+// Usage: node panel.js <claude-block-id>
+// Reads ~/.claude/rex-panel/state/<block>.json (written by the SessionStart hook)
+// to find the session's transcript, and redraws when the transcript changes.
+
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const { execFileSync } = require('child_process');
+
+const claudeBlock = process.argv[2];
+if (!claudeBlock) {
+  console.error('usage: panel.js <claude-block-id>');
+  process.exit(2);
+}
+const STATE_DIR = path.join(os.homedir(), '.claude/rex-panel/state');
+const stateFile = path.join(STATE_DIR, claudeBlock.replace(/[^A-Za-z0-9_-]/g, '_') + '.json');
+const REX = process.env.REX_PANEL_REX || 'rex';
+
+// ---------- state file ----------
+
+function readState() {
+  try { return JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch { return null; }
+}
+
+function claimPanel() {
+  const st = readState();
+  if (!st || !process.env.REX_BLOCK) return;
+  st.panel_block = process.env.REX_BLOCK;
+  const tmp = stateFile + '.' + process.pid;
+  fs.writeFileSync(tmp, JSON.stringify(st, null, 2));
+  fs.renameSync(tmp, stateFile);
+}
+
+// ---------- transcript parsing (incremental) ----------
+
+function freshData() {
+  return {
+    title: null, firstPrompt: null, lastPrompt: null, lastPromptAt: null, prompts: 0,
+    start: null, lastAt: null, model: null, ctxTokens: 0, outTokens: 0, seenMsgIds: new Set(),
+    files: new Map(),          // abs path -> edit count
+    google: new Map(),         // service -> Set(ids)
+    todos: null,
+    commitCalls: new Map(),    // tool_use_id -> { start, end, subject }
+    cwd: null,
+  };
+}
+
+let cur = { path: null, offset: 0, partial: '', data: freshData() };
+
+function textOf(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  const parts = [];
+  for (const c of content) {
+    if (c.type === 'text') parts.push(c.text);
+    else if (c.type === 'image') parts.push('[image]');
+  }
+  return parts.join(' ');
+}
+
+function cleanPrompt(t) {
+  const cmd = t.match(/<command-name>([^<]*)<\/command-name>/);
+  if (cmd) {
+    const args = (t.match(/<command-args>([\s\S]*?)<\/command-args>/) || [])[1] || '';
+    return (cmd[1] + ' ' + args).trim();
+  }
+  return t.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+}
+
+function commitSubject(cmd) {
+  // heredoc: git commit ... <<'EOF'\nSubject\n...
+  let m = cmd.match(/git\b[^\n]*\bcommit\b[^\n]*<<-?\s*['"]?(\w+)['"]?[^\n]*\n([^\n]*)/);
+  if (m && m[2].trim()) return m[2].trim();
+  // -m "$(cat <<'EOF'\nSubject
+  m = cmd.match(/-m\s+"\$\(cat\s+<<-?\s*['"]?\w+['"]?\s*\n([^\n]*)/);
+  if (m && m[1].trim()) return m[1].trim();
+  // -m "Subject" or -m 'Subject'
+  m = cmd.match(/\bcommit\b[^\n]*?\s-[a-zA-Z]*m\s+(["'])((?:\\.|(?!\1)[^\\])*)\1/);
+  if (m) return m[2].split('\n')[0].trim();
+  return null;
+}
+
+const GOOGLE_WRITE = /^mcp__claude_ai_Google_([A-Za-z]+)__(update|append|create|batch_clear|insert|copy|trash|delete)/;
+
+function ingest(e, d) {
+  if (e.isSidechain) return;
+  const ts = e.timestamp ? Date.parse(e.timestamp) : null;
+  if (ts) {
+    if (!d.start) d.start = ts;
+    d.lastAt = ts;
+  }
+  if (e.cwd) d.cwd = e.cwd;
+
+  if (e.type === 'ai-title' && e.aiTitle) d.title = e.aiTitle;
+  if (e.type === 'custom-title' && e.customTitle) d.customTitle = e.customTitle;
+
+  if (e.type === 'user' && e.message) {
+    const human = (e.origin && e.origin.kind === 'human') || e.promptSource === 'typed';
+    if (human && !e.isMeta) {
+      const t = cleanPrompt(textOf(e.message.content));
+      if (t) {
+        d.prompts++;
+        if (!d.firstPrompt) d.firstPrompt = t;
+        d.lastPrompt = t;
+        d.lastPromptAt = ts;
+      }
+    }
+    if (Array.isArray(e.message.content)) {
+      for (const c of e.message.content) {
+        if (c.type === 'tool_result' && d.commitCalls.has(c.tool_use_id)) {
+          const call = d.commitCalls.get(c.tool_use_id);
+          call.end = ts;
+          call.failed = !!c.is_error;
+        }
+      }
+    }
+    const r = e.toolUseResult;
+    if (r && typeof r === 'object' && r.bashEditDiff && Array.isArray(r.bashEditDiff.files)) {
+      for (const f of r.bashEditDiff.files) if (f.filePath) bump(d.files, f.filePath);
+    }
+  }
+
+  if (e.type === 'assistant' && e.message) {
+    const m = e.message;
+    if (m.model && !m.model.startsWith('<')) d.model = m.model;
+    if (m.usage) {
+      const u = m.usage;
+      d.ctxTokens = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
+      if (m.id && !d.seenMsgIds.has(m.id)) {
+        d.seenMsgIds.add(m.id);
+        d.outTokens += u.output_tokens || 0;
+      }
+    }
+    if (Array.isArray(m.content)) {
+      for (const c of m.content) {
+        if (c.type !== 'tool_use') continue;
+        const inp = c.input || {};
+        if (['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(c.name)) {
+          const f = inp.file_path || inp.notebook_path;
+          if (f) bump(d.files, f);
+        } else if (c.name === 'TodoWrite' && Array.isArray(inp.todos)) {
+          d.todos = inp.todos.map(t => ({ content: t.content || t.subject || '', status: t.status }));
+        } else if (c.name === 'Bash' && typeof inp.command === 'string' &&
+                   /(?:^|[;&|\n(]\s*)git(?:\s+-[Cc]\s+\S+)*\s+commit\b/.test(inp.command)) {
+          d.commitCalls.set(c.id, { start: ts, end: null, subject: commitSubject(inp.command) });
+        } else {
+          const g = c.name && c.name.match(GOOGLE_WRITE);
+          if (g) {
+            const id = inp.presentationId || inp.spreadsheetId || inp.documentId || inp.fileId || inp.id || '?';
+            if (!d.google.has(g[1])) d.google.set(g[1], new Set());
+            d.google.get(g[1]).add(id);
+          }
+        }
+      }
+    }
+  }
+}
+
+function bump(map, k) { map.set(k, (map.get(k) || 0) + 1); }
+
+function readTranscript(p) {
+  if (p !== cur.path) cur = { path: p, offset: 0, partial: '', data: freshData() };
+  let st;
+  try { st = fs.statSync(p); } catch { return false; }
+  if (st.size < cur.offset) cur = { path: p, offset: 0, partial: '', data: freshData() };
+  if (st.size === cur.offset) return false;
+  const fd = fs.openSync(p, 'r');
+  const len = st.size - cur.offset;
+  const buf = Buffer.alloc(len);
+  fs.readSync(fd, buf, 0, len, cur.offset);
+  fs.closeSync(fd);
+  cur.offset = st.size;
+  const lines = (cur.partial + buf.toString('utf8')).split('\n');
+  cur.partial = lines.pop();
+  for (const line of lines) {
+    if (!line) continue;
+    try { ingest(JSON.parse(line), cur.data); } catch { /* skip bad line */ }
+  }
+  return true;
+}
+
+// ---------- git ----------
+
+let gitCache = { at: 0, key: '', commits: [], dirty: new Set(), root: null };
+
+function git(cwd, args) {
+  return execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 });
+}
+
+function refreshGit(d, force) {
+  const cwd = d.cwd;
+  if (!cwd) return;
+  const key = cwd + '|' + d.commitCalls.size + '|' + d.files.size;
+  if (!force && key === gitCache.key && Date.now() - gitCache.at < 10000) return;
+  gitCache = { at: Date.now(), key, commits: [], dirty: new Set(), root: null };
+  let root;
+  try { root = git(cwd, ['rev-parse', '--show-toplevel']).trim(); } catch { return; }
+  gitCache.root = root;
+
+  try {
+    for (const line of git(root, ['status', '--porcelain', '-uall']).split('\n')) {
+      if (line.length > 3) gitCache.dirty.add(path.join(root, line.slice(3).replace(/^.* -> /, '')));
+    }
+  } catch { /* ignore */ }
+
+  if (!d.commitCalls.size || !d.start) return;
+  const since = new Date(d.start - 120000).toISOString();
+  let log = [];
+  try {
+    log = git(root, ['log', '--all', '--since=' + since, '--format=%h%x09%ct%x09%s']).split('\n')
+      .filter(Boolean).map(l => { const [h, ct, ...s] = l.split('\t'); return { hash: h, t: +ct * 1000, subject: s.join('\t') }; });
+  } catch { return; }
+  const used = new Set();
+  const out = [];
+  const calls = [...d.commitCalls.values()].sort((a, b) => a.start - b.start);
+  for (const c of calls) {
+    if (c.failed) continue;
+    const end = (c.end || Date.now()) + 30000;
+    const startT = c.start - 5000;
+    let hit = null;
+    if (c.subject) hit = log.find(x => !used.has(x.hash) && x.subject === c.subject && x.t >= startT - 60000);
+    if (!hit && !c.subject) hit = log.find(x => !used.has(x.hash) && x.t >= startT && x.t <= end);
+    if (hit) { used.add(hit.hash); out.push(hit); }
+    else if (c.end && c.subject) out.push({ hash: null, t: c.start, subject: c.subject });
+  }
+  gitCache.commits = out.sort((a, b) => a.t - b.t);
+}
+
+// ---------- rendering ----------
+
+const C = {
+  reset: '\x1b[0m', bold: '\x1b[1m', dim: '\x1b[2m', italic: '\x1b[3m',
+  head: '\x1b[38;5;209m', green: '\x1b[32m', yellow: '\x1b[33m', cyan: '\x1b[36m', grey: '\x1b[90m',
+};
+
+function width() { return Math.max(20, (process.stdout.columns || 60) - 2); }
+
+function trunc(s, w) { return s.length <= w ? s : s.slice(0, Math.max(0, w - 1)) + '…'; }
+
+function wrap(s, w, maxLines) {
+  const words = s.split(/\s+/).filter(Boolean);
+  const lines = [];
+  let line = '';
+  for (let word of words) {
+    while (word.length > w) { if (line) { lines.push(line); line = ''; } lines.push(word.slice(0, w)); word = word.slice(w); }
+    if (!line) line = word;
+    else if (line.length + 1 + word.length <= w) line += ' ' + word;
+    else { lines.push(line); line = word; }
+  }
+  if (line) lines.push(line);
+  if (maxLines && lines.length > maxLines) {
+    const kept = lines.slice(0, maxLines);
+    kept[maxLines - 1] = trunc(kept[maxLines - 1] + ' …', w);
+    return kept;
+  }
+  return lines;
+}
+
+function ago(t) {
+  if (!t) return '–';
+  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+  if (s < 60) return 'just now';
+  const m = Math.floor(s / 60);
+  return dur(Date.now() - t) + ' ago';
+}
+
+function dur(ms) {
+  const m = Math.floor(ms / 60000);
+  if (m < 60) return m + 'm';
+  const h = Math.floor(m / 60);
+  if (h < 24) return h + 'h ' + (m % 60) + 'm';
+  return Math.floor(h / 24) + 'd ' + (h % 24) + 'h';
+}
+
+function hhmm(t) { const d = new Date(t); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
+
+function tokens(n) { return n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1000 ? Math.round(n / 1000) + 'k' : String(n); }
+
+function prettyModel(m) {
+  if (!m) return null;
+  const x = m.match(/claude-([a-z]+)-(\d+)-(\d+)/);
+  return x ? x[1][0].toUpperCase() + x[1].slice(1) + ' ' + x[2] + '.' + x[3] : m;
+}
+
+function section(out, title, extra) {
+  out.push('');
+  out.push(C.head + C.bold + title.toUpperCase() + C.reset + (extra ? C.grey + '  ' + extra + C.reset : ''));
+}
+
+function render() {
+  const d = cur.data;
+  const w = width();
+  const out = [];
+  const st = readState();
+
+  out.push(C.bold + trunc(d.customTitle || d.title || 'Claude session', w) + C.reset);
+  if (d.customTitle && d.title) out.push(C.grey + C.italic + trunc(d.title, w) + C.reset);
+  const meta = [];
+  if (d.start) meta.push('since ' + hhmm(d.start) + ' (' + dur(Date.now() - d.start) + ')');
+  meta.push(d.prompts + (d.prompts === 1 ? ' prompt' : ' prompts'));
+  out.push(C.grey + trunc(meta.join(' · '), w) + C.reset);
+  const meta2 = [];
+  meta2.push('active ' + ago(d.lastAt));
+  if (d.ctxTokens) meta2.push(tokens(d.ctxTokens) + ' ctx');
+  if (d.outTokens) meta2.push(tokens(d.outTokens) + ' out');
+  const model = prettyModel(d.model);
+  if (model) meta2.push(model);
+  out.push(C.grey + trunc(meta2.join(' · '), w) + C.reset);
+
+  if (d.firstPrompt) {
+    section(out, 'Topic');
+    for (const l of wrap(d.firstPrompt, w, 4)) out.push(l);
+  }
+  if (d.lastPrompt && d.prompts > 1) {
+    section(out, 'Latest prompt', d.lastPromptAt ? hhmm(d.lastPromptAt) : '');
+    for (const l of wrap(d.lastPrompt, w, 5)) out.push(C.cyan + l + C.reset);
+  }
+
+  if (d.todos && d.todos.length) {
+    const done = d.todos.filter(t => t.status === 'completed').length;
+    section(out, 'Tasks', done + '/' + d.todos.length + ' done');
+    for (const t of d.todos) {
+      const mark = t.status === 'completed' ? C.green + '✓' : t.status === 'in_progress' ? C.yellow + '◐' : C.grey + '○';
+      out.push(mark + C.reset + ' ' + trunc(t.content, w - 2));
+    }
+  }
+
+  const root = gitCache.root;
+  const commits = gitCache.commits;
+  if (commits.length) {
+    section(out, 'Commits', String(commits.length));
+    const maxCommits = 10;
+    if (commits.length > maxCommits) out.push(C.grey + '  + ' + (commits.length - maxCommits) + ' earlier' + C.reset);
+    for (const c of commits.slice(-maxCommits)) {
+      const h = c.hash ? C.yellow + c.hash + C.reset : C.grey + '???????' + C.reset;
+      out.push(h + ' ' + trunc(c.subject, w - 8));
+    }
+  }
+
+  if (d.files.size) {
+    const files = [...d.files.entries()];
+    const inRepo = f => !!root && f.startsWith(root + '/');
+    const dirtyCount = files.filter(([f]) => gitCache.dirty.has(f)).length;
+    section(out, 'Files edited', files.length + (root ? ' · ' + dirtyCount + ' uncommitted' : ''));
+    const base = root || d.cwd || '';
+    const maxShow = 12;
+    for (const [f, n] of files.slice(-maxShow)) {
+      let rel = base && f.startsWith(base + '/') ? f.slice(base.length + 1) : f.replace(os.homedir(), '~');
+      const dirty = gitCache.dirty.has(f);
+      const mark = !inRepo(f) ? C.grey + '✎' : dirty ? C.yellow + '●' : C.green + '✓';
+      const count = n > 1 ? C.grey + ' ×' + n + C.reset : '';
+      out.push(mark + C.reset + ' ' + trunc(rel, w - 2 - (n > 1 ? String(n).length + 2 : 0)) + count);
+    }
+    if (files.length > maxShow) out.push(C.grey + '  + ' + (files.length - maxShow) + ' more' + C.reset);
+  }
+
+  if (d.google.size) {
+    section(out, 'Google files changed');
+    const parts = [...d.google.entries()].map(([svc, ids]) => svc + ' ' + ids.size);
+    out.push(trunc(parts.join(' · '), w));
+  }
+
+  out.push('');
+  out.push(C.grey + C.dim + trunc((root ? '● uncommitted  ✓ committed · ' : '') + 'q close', w) + C.reset);
+
+  const rows = process.stdout.rows || 40;
+  const lines = out.slice(0, rows - 1).map(l => ' ' + l);
+  const frame = '\x1b[H' + lines.join('\x1b[K\n') + '\x1b[K\x1b[J';
+  if (frame !== lastFrame) { process.stdout.write(frame); lastFrame = frame; }
+  void st;
+}
+let lastFrame = '';
+
+// ---------- main loop ----------
+
+function tick(force) {
+  const st = readState();
+  if (!st) return quit(0);
+  const changed = st.transcript_path ? readTranscript(st.transcript_path) : false;
+  if (!cur.data.cwd && st.cwd) cur.data.cwd = st.cwd;
+  refreshGit(cur.data, changed || force);
+  render();
+}
+
+let lastAlive = Date.now();
+function checkAlive() {
+  try {
+    execFileSync(REX, ['block', 'inspect', claudeBlock, '--json'], { stdio: 'ignore', timeout: 5000 });
+    lastAlive = Date.now();
+  } catch {
+    if (Date.now() - lastAlive > 20000) quit(0);
+  }
+}
+
+function quit(code) {
+  process.stdout.write('\x1b[?25h\x1b[?1049l');
+  process.exit(code);
+}
+
+if (process.argv[3] === '--once') {
+  // Debug: print one frame for a transcript and exit. Usage: panel.js x --once <transcript.jsonl>
+  readTranscript(process.argv[4]);
+  refreshGit(cur.data, true);
+  const save = process.stdout.write.bind(process.stdout);
+  process.stdout.write = f => save(f.replace(/^\x1b\[H/, '').replace(/\x1b\[K|\x1b\[J/g, '') + '\n');
+  render();
+  process.exit(0);
+}
+process.stdout.write('\x1b[?1049h\x1b[?25l');
+claimPanel();
+if (process.stdin.isTTY) {
+  process.stdin.setRawMode(true);
+  process.stdin.on('data', b => {
+    const k = b.toString();
+    if (k === 'q' || k === '\x03') {
+      const st = readState();
+      if (st) { delete st.panel_block; try { fs.writeFileSync(stateFile, JSON.stringify(st, null, 2)); } catch {} }
+      quit(0);
+    }
+    if (k === 'r') { gitCache.key = ''; tick(true); }
+  });
+}
+process.stdout.on('resize', () => { lastFrame = ''; render(); });
+process.on('SIGTERM', () => quit(0));
+process.on('SIGHUP', () => quit(0));
+
+tick(true);
+setInterval(() => tick(false), 1000);
+setInterval(checkAlive, 15000);

@@ -1,0 +1,26 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$HOME/.claude/rex-panel/rex-panel.sh\" hook-start",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$HOME/.claude/rex-panel/rex-panel.sh\" hook-end",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
