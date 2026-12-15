@@ -119,6 +119,12 @@ const LINES = {
     perch: { sit: ['comfy', 'nice view', 'hi!'], pre: ['ah... ah...'], sneeze: ['ACHOO!'], fly: ['wheeee'] },
     wake: ['*yawn*'],
     error: ['uh oh', 'oops...', 'that broke'],
+    bicker: [
+      ["that's my leaf", 'finders keepers!', 'give it back!', 'make me!'],
+      ["I'm faster", 'flying is cheating', 'jealous?', 'hmph'],
+      ['you snore', 'I do NOT snore', 'like a tractor', 'rude!'],
+    ],
+    huff: ['hmph!'],
   },
   drawn: {
     busy: { a: ['working hard!', 'thinking...', 'so many files', 'beep boop', 'almost there', 'hmm...'],
@@ -140,8 +146,49 @@ const LINES = {
     hug: { a: ['hug!'], b: ['hug!'] },
     wake: ['*yawn*'],
     error: ['uh oh', 'oops...'],
+    bicker: [
+      ['my turn!', 'no, MY turn!', 'not fair!', 'is too!'],
+      ['stop copying me', 'stop copying me!', 'STOP IT', 'STOP IT!'],
+    ],
+    huff: ['hmph!'],
   },
 };
+
+// Seasonal extras, added to every theme while the season lasts (see currentSeason).
+// Lists are added to the theme's own; party and wake are replaced.
+const SEASONS = {
+  christmas: {
+    idle: { a: ['ho ho ho!', 'is it Christmas yet?', 'jingle bells...', 'I love snow'], b: ['presents!', 'Santa is watching!', 'cookies?', 'let it snow!'] },
+    busy: { a: ['elf mode: on', 'wrapping code...', 'making a list...'], b: ['checking it twice!', 'faster, elves!'] },
+    party: { a: ['merry commit-mas!', 'ho ho ho!'], b: ['presents!', 'jingle all the way!'] },
+    bicker: [
+      ['Santa likes me more', 'no, ME!', "you're on the naughty list", 'am NOT!'],
+      ['that present is mine', 'it has MY name!', "you can't even read!", 'can too!'],
+      ['I saw Santa first', 'no, I did!', 'liar liar', 'pants on fire!'],
+    ],
+    wake: ['*yawn* did Santa come?'],
+  },
+};
+
+// Christmas runs from 1 December to 6 January. REX_PANEL_SEASON=none turns it off,
+// REX_PANEL_SEASON=christmas turns it on any day.
+function currentSeason() {
+  const v = process.env.REX_PANEL_SEASON;
+  if (v) return SEASONS[v] ? v : null;
+  const d = new Date();
+  return d.getMonth() === 11 || (d.getMonth() === 0 && d.getDate() <= 6) ? 'christmas' : null;
+}
+
+function addSeason(base, extra) {
+  const out = { ...base };
+  for (const [k, v] of Object.entries(extra)) {
+    if (k === 'party' || k === 'wake' || !(k in base)) out[k] = v;
+    else if (Array.isArray(v)) out[k] = [...base[k], ...v];
+    else out[k] = Object.fromEntries(Object.keys({ ...base[k], ...v }).map(sub => [sub, [...(base[k][sub] || []), ...(v[sub] || [])]]));
+  }
+  return out;
+}
+
 
 const pick = a => (Array.isArray(a) ? a[Math.floor(Math.random() * a.length)] : a);
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -169,14 +216,16 @@ function createScene(theme) {
   const H = canvasRows * 2;                       // pixel rows: two per cell
   const dW = pixel ? 14 : theme.a.rows[0].length, bW = pixel ? 10 : theme.b.rows[0].length;
   const bFlies = pixel;
-  const L = mergeLines(pixel ? LINES.pixel : LINES.drawn, theme.lines);
+  const season = currentSeason();
+  let L = mergeLines(pixel ? LINES.pixel : LINES.drawn, theme.lines);
+  if (season) L = addSeason(L, SEASONS[season]);
 
   const s = {
     t: 0, w: 60, pixel, theme, canvasRows, H, dW, bW, aRows, bRows,
     status: 'idle', kind: null, idleSince: 0,
     dino: { x: 10, y: 0, vy: 0, facing: 1, walking: false, step: 0, bubble: null, blinkAt: 2, blink: 0, roar: 0, dizzy: 0 },
     bug: { x: 30, y: 0, vy: 0, facing: -1, walking: false, step: 0, bubble: null, flying: false, wingT: 0, perched: false, spin: 0 },
-    ball: null, confetti: [], zs: [], marks: [],
+    ball: null, confetti: [], zs: [], marks: [], season, snow: [],
     act: null, nextTalk: 3,
   };
 
@@ -311,6 +360,34 @@ function createScene(theme) {
       if (Math.random() < dt * 3) s.marks.push({ x: rand(0, s.w), y: rand(0, canvasRows - 2), ch: pick(['♪', '♫']), until: s.t + 0.8 });
       return a.t > 4;
     },
+    bicker(a, dt) {
+      // They walk up to each other and squabble, a line each, louder every time,
+      // then turn their backs.
+      if (!a.convo) { a.convo = pick(L.bicker); a.i = 0; }
+      const mid = clamp(s.w / 2 - (dW + bW) / 2 - 1, 0, maxX());
+      if (!a.ready) {
+        const d1 = walkTo(s.dino, mid, 6, dt);
+        const d2 = bFlies ? flyTo(s.bug, clamp(mid + dW + 1, 0, maxBX()), 4, 8, dt) : walkTo(s.bug, clamp(mid + dW + 1, 0, maxBX()), 6, dt);
+        if ((d1 && d2) || a.t > 6) { a.ready = true; a.at = a.t - 2; }
+        return false;
+      }
+      s.dino.walking = false; s.bug.walking = false;
+      if (a.i < a.convo.length) {
+        s.dino.facing = s.bug.x >= s.dino.x ? 1 : -1; s.bug.facing = -s.dino.facing;
+        if (a.t - a.at >= 1.5) {
+          const who = a.i % 2 === 0 ? 'dino' : 'bug';
+          say(who, a.convo[a.i], 1.9);
+          jump(s[who], 5 + a.i * 1.5);
+          a.i++; a.at = a.t;
+        }
+        return false;
+      }
+      if (!a.huff) {
+        if (a.t - a.at > 1.8) { a.huff = true; a.at = a.t; s.dino.facing = -s.dino.facing; s.bug.facing = -s.bug.facing; say('dino', L.huff, 1.6); say('bug', L.huff, 1.6); }
+        return false;
+      }
+      return a.t - a.at > 2;
+    },
     hug(a, dt) {
       const mid = clamp(s.w / 2 - (dW + bW) / 2, 0, maxX());
       const d1 = walkTo(s.dino, mid, 6, dt);
@@ -361,7 +438,8 @@ function createScene(theme) {
       if (!a.started) {
         a.started = true;
         say('dino', L.party.a, 3); say('bug', L.party.b, 3);
-        for (let i = 0; i < 40; i++) s.confetti.push({ x: rand(0, s.w), y: H + rand(0, 10), vy: -rand(4, 10), c: pick([[245, 166, 35], [226, 54, 54], [108, 194, 74], [80, 160, 255], [200, 120, 255]]) });
+        const colours = season === 'christmas' ? [[214, 40, 40], [40, 150, 70], [245, 190, 40], [230, 235, 245]] : [[245, 166, 35], [226, 54, 54], [108, 194, 74], [80, 160, 255], [200, 120, 255]];
+        for (let i = 0; i < 40; i++) s.confetti.push({ x: rand(0, s.w), y: H + rand(0, 10), vy: -rand(4, 10), c: pick(colours) });
       }
       s.dino.walking = false;
       if (Math.floor(a.t * 2.5) !== a.beat) { a.beat = Math.floor(a.t * 2.5); jump(s.dino, 10); if (!bFlies) jump(s.bug, 10); }
@@ -386,8 +464,8 @@ function createScene(theme) {
   function startAct(name) { s.act = { name, t: 0 }; s.dino.sleeping = false; }
 
   const IDLE = pixel
-    ? [['wander', 0.22], ['perch', 0.16], ['ball', 0.16], ['chase', 0.14], ['roar', 0.12], ['dance', 0.1], ['hug', 0.1]]
-    : [['wander', 0.2], ['ball', 0.24], ['chase', 0.18], ['roar', 0.12], ['dance', 0.13], ['hug', 0.13]];
+    ? [['wander', 0.2], ['perch', 0.15], ['ball', 0.14], ['chase', 0.13], ['roar', 0.1], ['dance', 0.09], ['hug', 0.09], ['bicker', 0.1]]
+    : [['wander', 0.16], ['ball', 0.2], ['chase', 0.15], ['roar', 0.1], ['dance', 0.1], ['hug', 0.11], ['bicker', 0.18]];
   function chooseIdleAct() {
     let r = Math.random();
     for (const [name, p] of IDLE) { if ((r -= p) <= 0) return startAct(name); }
@@ -458,6 +536,10 @@ function createScene(theme) {
       }
       s.bug.wingT += dt;
       for (const c of s.confetti) { c.y += c.vy * dt; c.x += Math.sin(s.t * 5 + c.y) * dt * 3; }
+      if (season === 'christmas') {
+        while (s.snow.length < Math.floor(s.w / 4)) s.snow.push({ x: rand(0, s.w), y: rand(0, H), vy: rand(1.5, 3.5), ph: rand(0, 6) });
+        for (const f of s.snow) { f.y -= f.vy * dt; f.x += Math.sin(s.t * 0.8 + f.ph) * dt * 0.8; if (f.y < 0) { f.y = H; f.x = rand(0, s.w); } }
+      }
       s.confetti = s.confetti.filter(c => c.y > -1);
       s.zs = s.zs.filter(z => s.t - z.born < 2.5);
       s.marks = s.marks.filter(mk => mk.until > s.t);
@@ -483,22 +565,32 @@ function draw(s) {
   const blit = (sprite, x0, bottomY, pal = PALETTE) => {
     const top = Math.round(bottomY) - sprite.length + 1;
     sprite.forEach((row, j) => row.split('').forEach((ch, i) => { if (ch !== '.') put(x0 + i, top + j, pal[ch]); }));
+    return { rows: sprite, x0, top };
   };
+  const christmas = s.season === 'christmas';
+
+  // Behind the buddies: the tree and the snow.
+  if (christmas) {
+    blit(TREE, w - TREE[0].length - 1, H - 1, TREE_PALETTE);
+    for (const f of s.snow) put(f.x, H - 1 - f.y, SNOW);
+  }
 
   const d = s.dino, b = s.bug;
+  let da, ba;
   if (s.pixel) {
     const legs = d.sleeping ? 'lie' : d.y > 0.5 ? 'tuck' : d.walking ? (Math.floor(d.step) % 2 ? 'walkA' : 'walkB') : 'stand';
-    blit(dinoSprite({ facing: d.facing, legs, blink: d.blink > 0, sleep: d.sleeping, roar: d.roar > 0, dizzy: d.dizzy > 0 }), Math.round(d.x), H - 1 - d.y);
+    da = blit(dinoSprite({ facing: d.facing, legs, blink: d.blink > 0, sleep: d.sleeping, roar: d.roar > 0, dizzy: d.dizzy > 0 }), Math.round(d.x), H - 1 - d.y);
     const flying = b.flying && !b.perched;
-    blit(bugSprite({ facing: b.facing, flying, wing: Math.floor(b.wingT * 14) % 2, walking: b.walking, step: Math.floor(b.wingT * 6) % 2, sleep: d.sleeping && b.perched }),
+    ba = blit(bugSprite({ facing: b.facing, flying, wing: Math.floor(b.wingT * 14) % 2, walking: b.walking, step: Math.floor(b.wingT * 6) % 2, sleep: d.sleeping && b.perched }),
       Math.round(b.x), H - 1 - b.y);
   } else {
     // Drawn buddies: mirrored to face the other way, and a one-pixel hop while walking.
     const bob = a => (a.walking && a.y <= 0 && Math.floor(a.step) % 2 ? 1 : 0);
     const pal = s.theme.palette;
-    blit(d.facing < 0 ? mirror(s.theme.a.rows) : s.theme.a.rows, Math.round(d.x), H - 1 - Math.round(d.y + bob(d)), pal);
-    blit(b.facing < 0 ? mirror(s.theme.b.rows) : s.theme.b.rows, Math.round(b.x), H - 1 - Math.round(b.y + bob(b)), pal);
+    da = blit(d.facing < 0 ? mirror(s.theme.a.rows) : s.theme.a.rows, Math.round(d.x), H - 1 - Math.round(d.y + bob(d)), pal);
+    ba = blit(b.facing < 0 ? mirror(s.theme.b.rows) : s.theme.b.rows, Math.round(b.x), H - 1 - Math.round(b.y + bob(b)), pal);
   }
+  if (christmas) { santaHat(put, da, d.facing); santaHat(put, ba, b.facing); }
 
   if (s.ball) { const bx = Math.round(s.ball.x), by = H - 1 - Math.round(s.ball.y); put(bx, by, PALETTE.O); put(bx + 1, by, PALETTE.O); put(bx, by - 1, PALETTE.O); put(bx + 1, by - 1, PALETTE.O); }
   for (const c of s.confetti) put(c.x, H - 1 - c.y, c.c);
@@ -531,9 +623,57 @@ function draw(s) {
     lines.push(line);
   }
   let ground = '';
-  for (let col = 0; col < w; col++) ground += (col * 7) % 23 === 3 ? '\x1b[38;2;108;194;74mʷ' + RESET : '\x1b[90m▔' + RESET;
+  if (christmas) ground = fg(SNOW_GROUND) + '▀'.repeat(w) + RESET;
+  else for (let col = 0; col < w; col++) ground += (col * 7) % 23 === 3 ? '\x1b[38;2;108;194;74mʷ' + RESET : '\x1b[90m▔' + RESET;
   lines.push(ground);
   return lines;
+}
+
+// ---------- Christmas ----------
+
+const TREE = [
+  '....Y....',
+  '...YYY...',
+  '....G....',
+  '...GGG...',
+  '..GGRGG..',
+  '...GGG...',
+  '..GGGGG..',
+  '.GGBGGYG.',
+  '..GGGGG..',
+  '.GGGGRGG.',
+  'GGYGGGGBG',
+  '....T....',
+  '...TTT...',
+];
+const TREE_PALETTE = { Y: [245, 190, 40], G: [40, 140, 70], R: [214, 40, 40], B: [70, 130, 230], T: [120, 80, 50] };
+const SNOW = [175, 198, 230];
+const SNOW_GROUND = [205, 218, 238];
+const HAT_RED = [214, 40, 40], HAT_TRIM = [232, 234, 240];
+
+// A Santa hat on top of a sprite: a white brim across the top of the head, a red
+// cone flopping backwards, and a pompom hanging off the tip.
+function santaHat(put, spr, facing) {
+  if (!spr) return;
+  const r = spr.rows.findIndex(row => /[^.]/.test(row));
+  if (r < 0) return;
+  let lo = Infinity, hi = -1;
+  for (const row of spr.rows.slice(r, r + 2)) [...row].forEach((ch, i) => { if (ch !== '.') { lo = Math.min(lo, i); hi = Math.max(hi, i); } });
+  const head = hi - lo + 1;
+  const W = Math.max(5, Math.min(head + 2, Math.round(head * 0.8) + 2));
+  const x0 = Math.round(spr.x0 + lo + (head - W) / 2), brim = spr.top + r;
+  const back = -facing;
+  for (let i = 0; i < W; i++) put(x0 + i, brim, HAT_TRIM);
+  // Each row of the cone is narrower and further back.
+  const cone = [[W - 2, 0], [Math.max(2, Math.round(W * 0.55)), 1], [2, 2.5]];
+  for (const [k, [cw, shift]] of cone.entries()) {
+    const left = Math.round(x0 + (W - cw) / 2 + back * shift);
+    for (let i = 0; i < cw; i++) put(left + i, brim - 1 - k, HAT_RED);
+  }
+  const tip = Math.round(x0 + (W - 2) / 2 + back * 2.5) + (back > 0 ? 2 : -1);
+  put(tip, brim - 3, HAT_RED);
+  put(tip + back, brim - 2, HAT_TRIM);
+  put(tip + back, brim - 1, HAT_TRIM);
 }
 
 // Speech bubbles: three rows (a rounded cap, the text, a cap with a tail pointing at the

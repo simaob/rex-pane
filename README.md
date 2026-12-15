@@ -53,8 +53,12 @@ A pixel-art dinosaur and ladybug, drawn with half-block characters in full colou
 - **You send a prompt**: "ooh, a new task!"
 - **The session commits**: a jump for joy and confetti.
 - **Claude hits an error**: the dino gets dizzy.
-- **Idle**: they play: ball (until the dino takes one on the nose), the ladybug perching on the dino's nose until it sneezes, chases, roars and dance breaks.
+- **Idle**: they play: ball (until the dino takes one on the nose), the ladybug perching on the dino's nose until it sneezes, chases, roars and dance breaks. And they bicker: they walk up to each other, trade a few lines, louder each time, and turn their backs with a "hmph!".
 - **Idle for 5 minutes**: they fall asleep, the ladybug on the dino's back, z's floating up.
+
+### Christmas
+
+From 1 December to 6 January the buddies dress up: Santa hats, falling snow, a little decorated tree and snow on the ground, red and green confetti for commits ("merry commit-mas!"), and festive lines and squabbles ("Santa likes me more" / "no, ME!"). `REX_PANEL_SEASON=christmas` turns it on any day, `REX_PANEL_SEASON=none` turns it off.
 
 ### Drawn themes
 
@@ -65,6 +69,8 @@ node make-theme.js kids first.png second.png        # --height 26 --colours 12 b
 ```
 
 It resizes them (with macOS `sips`), removes a solid background and a white sticker border, shrinks them to 26 pixels tall and reduces them to 12 colours, into `~/.claude/rex-panel/themes/kids.json`. An automatic draft blurs faces at this size, so touch up the eyes and mouth by hand in the file: a few pixels make the difference. Themes in `~/.claude/rex-panel/themes/` stay on this machine (pictures of people can be personal); put one in this repository's `themes/` folder to take it with you.
+
+The repository comes with one: `kids`, a big sister and her little brother (two years younger, so a head shorter), drawn by hand. She laughs a lot; he never lets go of his football. They bicker like siblings: whose turn it is, who had the ball first, who Claude likes more.
 
 Press <kbd>t</kbd> in any panel to switch theme; every panel follows, and new panels start with it (the choice is in `~/.claude/rex-panel/buddies-theme`). Drawn buddies don't fly, so they hop instead, and they have their own lines and games: ball, chase, "boo!", hugs and dance parties. A theme can set its own `"lines"` (same keys as `LINES.drawn` in `buddies.js`) and bubble colours (`"bubbles": { "dino": "#c44278", "bug": "#246e3c" }`, for the first and second buddy).
 
@@ -114,6 +120,7 @@ Set these in the environment Claude Code runs in:
 | `REX_PANEL_RATIO` | `26` | The panel's share of the width, in percent. |
 | `REX_PANEL_BUDDIES` | `1` | `0` starts the panel without the buddies (<kbd>b</kbd> still shows them). |
 | `REX_PANEL_SLEEP_MIN` | `5` | Minutes of idling before the buddies fall asleep. |
+| `REX_PANEL_SEASON` | by date | `christmas` or `none`, to force the season on or off. |
 | `REX_PANEL_THEME` | `pixel` | The theme to use until one is chosen with <kbd>t</kbd>. |
 
 To use another key, change `shift+cmd+i` in `config/init.lua` and run `./install.sh` again.

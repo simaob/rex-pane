@@ -1,0 +1,150 @@
+{
+  "name": "kids",
+  "kind": "drawn",
+  "about": "A big sister and her little brother, two years apart. Hand-drawn pixel art: one character per pixel, two pixels per text row.",
+  "palette": {
+    "B": "#3b2518",
+    "C": "#f49696",
+    "D": "#a0643a",
+    "E": "#3a2a22",
+    "F": "#fafafa",
+    "G": "#4f8f4a",
+    "H": "#f8f5ee",
+    "J": "#4a72a8",
+    "K": "#2b2220",
+    "M": "#b8424a",
+    "N": "#ef8c9c",
+    "O": "#f3ecdc",
+    "P": "#f4a6a8",
+    "S": "#f8d6ba",
+    "W": "#ffffff",
+    "X": "#222222",
+    "Y": "#daa468",
+    "g": "#3a6e36",
+    "h": "#dcd6ca",
+    "j": "#345486",
+    "n": "#fff6ee",
+    "p": "#de808a"
+  },
+  "a": {
+    "name": "big sister",
+    "rows": [
+      "....KKKKKKKK....",
+      "..KKKKKKKKKKKK..",
+      ".KKKKKKKKKKKKKK.",
+      ".KKKKKKKKKKKKKK.",
+      "KKKKKKKKKKKKKKKK",
+      "KKKSSSSSSSSSSKKK",
+      "KKSSEESSSSEESSKK",
+      "KKSESSESSESSESKK",
+      "KKSCSSSSSSSSCSKK",
+      "KKSSSSMWWMSSSSKK",
+      "KKKSSSMMMMSSSKKK",
+      "KKK.SSSMMSSS.KKK",
+      "KKK...SSSS...KKK",
+      "...PPPPPPPPPP...",
+      "..PPPPPPPPPPPP..",
+      "..SPPPPPPPPPPS..",
+      "..SpPPPPPPPPpS..",
+      "...PPPPPPPPPP...",
+      "...JJJJJJJJJJ...",
+      "...JJJJjjJJJJ...",
+      "...jjjj..jjjj...",
+      "....SS....SS....",
+      "....SS....SS....",
+      "....OO....OO....",
+      "...NNNN..NNNN...",
+      "...nnnn..nnnn..."
+    ]
+  },
+  "b": {
+    "name": "little brother",
+    "rows": [
+      "...YYYYYYYY...",
+      "..YYYYYYYYYY..",
+      ".YYYYYYYYYYYY.",
+      ".YSSSSSSSSSSY.",
+      "SSSSSSSSSSSSSS",
+      "SSBWSSSSSSBWSS",
+      "SSBBSSSSSSBBSS",
+      ".SCSSSSSSSSCS.",
+      ".SSSSMWWMSSSS.",
+      "..SSSSMMSSSS..",
+      "....SSSSSS....",
+      "..HHGGGGGGHH..",
+      ".GHHHHDDDHHHG.",
+      ".SFFFHDDDHHHS.",
+      "XFXFXHHHHHHS..",
+      "FXXXFSHHHHH...",
+      "XFXFXHHHHHH...",
+      ".FFFGGGGGGG...",
+      "...GGGgGGGG...",
+      "....SS..SS....",
+      "....OO..OO....",
+      "...hhhh.hhhh.."
+    ]
+  },
+  "bubbles": {
+    "dino": "#c44278",
+    "bug": "#246e3c"
+  },
+  "lines": {
+    "bicker": [
+      [
+        "it's my turn!",
+        "no, MY turn!",
+        "I'm older!",
+        "not fair!"
+      ],
+      [
+        "stop copying me",
+        "stop copying me!",
+        "STOP IT",
+        "STOP IT!"
+      ],
+      [
+        "that's my ball",
+        "MINE!",
+        "I had it first!",
+        "nuh-uh!"
+      ],
+      [
+        "I'm telling!",
+        "tattletale!",
+        "am not!",
+        "are too!"
+      ],
+      [
+        "Claude likes me more",
+        "no, me!",
+        "does not!",
+        "does too!"
+      ],
+      [
+        "you're too little",
+        "I'm NOT little!",
+        "are too",
+        "I'm THIS big!"
+      ]
+    ],
+    "idle": {
+      "a": [
+        "hehe",
+        "let's play!",
+        "la la la",
+        "I'm the boss",
+        "what now?",
+        "I'm bored"
+      ],
+      "b": [
+        "ball!",
+        "again!",
+        "hehe",
+        "look!",
+        "catch!",
+        "mine!",
+        "me too!"
+      ]
+    }
+  }
+}
