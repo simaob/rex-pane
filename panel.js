@@ -447,75 +447,47 @@ function render() {
   void st;
 }
 
-// ---------- buddies: theme, scene and sticker images ----------
-// The theme is "pixel" (the dinosaur and the ladybug) or the name of a sticker theme
-// in ~/.claude/rex-panel/stickers/ (made with make-stickers.js). The choice is shared:
-// t in any panel switches every panel.
+// ---------- buddies: theme and scene ----------
+// The theme is "pixel" (the dinosaur and the ladybug) or the name of a drawn theme:
+// themes/<name>.json in this repository, or ~/.claude/rex-panel/themes/<name>.json
+// (made with make-theme.js; the second wins). The choice is shared: t in any panel
+// switches every panel.
 
 const onceMode = process.argv[3] === '--once';
 const THEME_FILE = path.join(os.homedir(), '.claude/rex-panel/buddies-theme');
-const STICKER_DIR = path.join(os.homedir(), '.claude/rex-panel/stickers');
-const IMG = { a: 7701, 'a-flip': 7702, b: 7703, 'b-flip': 7704 };
+const THEME_DIRS = [path.join(__dirname, 'themes'), path.join(os.homedir(), '.claude/rex-panel/themes')];
 let buddiesOn = process.env.REX_PANEL_BUDDIES !== '0';
 let contentLines = [];
 let screen = [];
-let cell = { w: 14, h: 28 };
-let themeName = null, theme = null, scene = null, lastStatus = ['idle', null];
-let placed = {}, imagesShown = false;
+let themeName = null, scene = null, lastStatus = ['idle', null];
 
-if (!onceMode && process.env.REX_BLOCK) {
-  try {
-    const sz = JSON.parse(execFileSync(REX, ['block', 'call', '-b', process.env.REX_BLOCK, 'size'], { encoding: 'utf8', timeout: 3000 }));
-    if (sz.cell_width_px && sz.cell_height_px) cell = { w: sz.cell_width_px, h: sz.cell_height_px };
-  } catch { /* keep the default */ }
+function themeFiles() {
+  const files = {};
+  for (const dir of THEME_DIRS) {
+    try { for (const f of fs.readdirSync(dir)) if (f.endsWith('.json')) files[f.slice(0, -5)] = path.join(dir, f); } catch { /* none */ }
+  }
+  return files;
 }
 
-function themeNames() {
-  let names = [];
-  try { names = fs.readdirSync(STICKER_DIR).filter(n => fs.existsSync(path.join(STICKER_DIR, n, 'theme.json'))).sort(); } catch { /* none */ }
-  return ['pixel', ...names];
-}
+function themeNames() { return ['pixel', ...Object.keys(themeFiles()).sort()]; }
 
 function chosenTheme() {
   try { return fs.readFileSync(THEME_FILE, 'utf8').trim() || 'pixel'; } catch { return process.env.REX_PANEL_THEME || 'pixel'; }
 }
 
 function loadTheme(name) {
-  if (name === 'pixel') return { kind: 'pixel', name };
-  const dir = path.join(STICKER_DIR, name);
-  const t = JSON.parse(fs.readFileSync(path.join(dir, 'theme.json'), 'utf8'));
-  const rows = clamp(Math.floor((process.stdout.rows || 40) / 9), 5, 8);
-  const cols = a => Math.max(3, Math.round(rows * cell.h * a.aspect / cell.w));
-  return { kind: 'stickers', name, dir, rows, lines: t.lines,
-    a: { ...t.a, w: cols(t.a) }, b: { ...t.b, w: cols(t.b) } };
-}
-
-function kitty(params, payload) { return '\x1b_G' + params + (payload ? ';' + payload : '') + '\x1b\\'; }
-
-function clearImages() {
-  if (imagesShown) process.stdout.write(kitty('a=d,d=a,q=2'));
-  imagesShown = false; placed = {};
-}
-
-function sendImages(t) {
-  let out = '';
-  for (const [key, file] of [['a', t.a.file], ['a-flip', t.a.flipped], ['b', t.b.file], ['b-flip', t.b.flipped]]) {
-    const data = fs.readFileSync(path.join(t.dir, file)).toString('base64');
-    for (let i = 0; i < data.length; i += 4096) {
-      const more = i + 4096 < data.length ? 1 : 0;
-      out += i === 0 ? kitty(`a=t,f=100,t=d,i=${IMG[key]},q=2,m=${more}`, data.slice(i, i + 4096)) : kitty(`m=${more},q=2`, data.slice(i, i + 4096));
-    }
-  }
-  process.stdout.write(out);
+  if (name === 'pixel') return { kind: 'pixel' };
+  const t = JSON.parse(fs.readFileSync(themeFiles()[name], 'utf8'));
+  const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  const palette = Object.fromEntries(Object.entries(t.palette).map(([k, v]) => [k, Array.isArray(v) ? v : rgb(v)]));
+  const bubbles = t.bubbles && Object.fromEntries(Object.entries(t.bubbles).map(([k, v]) => [k, Array.isArray(v) ? v : rgb(v)]));
+  return { ...t, kind: 'drawn', palette, bubbles };
 }
 
 function setupScene(name) {
-  clearImages();
   themeName = name;
-  try { theme = loadTheme(name); } catch { theme = loadTheme('pixel'); themeName = 'pixel'; }
-  scene = createScene(theme);
+  try { scene = createScene(loadTheme(name)); } catch { themeName = 'pixel'; scene = createScene({ kind: 'pixel' }); }
   scene.setStatus(...lastStatus);
-  if (theme.kind === 'stickers' && !onceMode) { try { sendImages(theme); } catch { theme = loadTheme('pixel'); themeName = 'pixel'; scene = createScene(theme); } }
 }
 
 function nextTheme() {
@@ -524,7 +496,7 @@ function nextTheme() {
   try { fs.writeFileSync(THEME_FILE, next + '\n'); } catch { /* ignore */ }
   setupScene(next);
   redrawAll();
-  if (scene) scene.state.dino.bubble = { text: next === 'pixel' ? 'dino time!' : 'hi!', until: scene.state.t + 2 };
+  scene.state.dino.bubble = { text: next === 'pixel' ? 'dino time!' : 'hi!', until: scene.state.t + 2 };
 }
 
 function sceneVisible() {
@@ -534,9 +506,9 @@ function sceneVisible() {
 
 function draw() {
   const rows = process.stdout.rows || 40;
-  let lines, sceneLines = null;
+  let lines;
   if (scene && sceneVisible()) {
-    sceneLines = scene.render(width());
+    const sceneLines = scene.render(width());
     const contentRows = rows - sceneLines.length;
     lines = contentLines.slice(0, contentRows).map(l => ' ' + l);
     while (lines.length < contentRows) lines.push('');
@@ -550,32 +522,11 @@ function draw() {
     const l = lines[i] ?? '';
     if (l !== screen[i]) buf += '\x1b[' + (i + 1) + ';1H' + l + '\x1b[K';
   }
-  // Sticker images: move a placement only when it changes.
-  if (sceneLines && theme.kind === 'stickers') {
-    const canvasTop = rows - sceneLines.length + sceneLines.canvasTop + 1; // 1-based row
-    const H = scene.state.H;
-    for (const img of sceneLines.images) {
-      const id = IMG[img.who + (img.flip ? '-flip' : '')];
-      const t = theme[img.who];
-      const topPx = ((H - img.y) - theme.rows * 2) * cell.h / 2;
-      const r0 = Math.floor(topPx / cell.h), Y = Math.round(topPx - r0 * cell.h);
-      const c0 = Math.floor(img.x), X = Math.round((img.x - c0) * cell.w);
-      const key = [id, r0, c0, X, Y].join(',');
-      if (placed[img.who] === key) continue;
-      const prevId = placed[img.who] && +placed[img.who].split(',')[0];
-      if (prevId && prevId !== id) buf += kitty(`a=d,d=i,i=${prevId},q=2`);
-      buf += `\x1b[${canvasTop + r0};${2 + c0}H` + kitty(`a=p,i=${id},p=1,c=${t.w},r=${theme.rows},X=${Math.min(X, cell.w - 1)},Y=${Math.min(Y, cell.h - 1)},C=1,q=2`);
-      placed[img.who] = key;
-      imagesShown = true;
-    }
-  } else if (imagesShown) {
-    buf += kitty('a=d,d=a,q=2'); imagesShown = false; placed = {};
-  }
   if (buf) process.stdout.write('\x1b[?2026h' + buf + '\x1b[?2026l');
   screen = lines;
 }
 
-function redrawAll() { clearImages(); screen = []; process.stdout.write('\x1b[H\x1b[2J'); render(); }
+function redrawAll() { screen = []; process.stdout.write('\x1b[H\x1b[2J'); render(); }
 
 // ---------- main loop ----------
 
@@ -617,7 +568,7 @@ function pollStatus() {
 }
 
 function quit(code) {
-  process.stdout.write(kitty('a=d,d=A,q=2') + '\x1b[?25h\x1b[?1049l');
+  process.stdout.write('\x1b[?25h\x1b[?1049l');
   process.exit(code);
 }
 
@@ -645,7 +596,7 @@ if (process.stdin.isTTY) {
     if (k === 't') nextTheme();
   });
 }
-process.stdout.on('resize', () => { setupScene(themeName); redrawAll(); });
+process.stdout.on('resize', redrawAll);
 process.on('SIGTERM', () => quit(0));
 process.on('SIGHUP', () => quit(0));
 

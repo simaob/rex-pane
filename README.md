@@ -56,19 +56,19 @@ A pixel-art dinosaur and ladybug, drawn with half-block characters in full colou
 - **Idle**: they play: ball (until the dino takes one on the nose), the ladybug perching on the dino's nose until it sneezes, chases, roars and dance breaks.
 - **Idle for 5 minutes**: they fall asleep, the ladybug on the dino's back, z's floating up.
 
-### Sticker themes
+### Drawn themes
 
-You can swap the dinosaur and the ladybug for two pictures of your own: stickers, drawings, photos with a plain background. Build a theme from two images:
+You can swap the dinosaur and the ladybug for two buddies of your own, drawn in the same pixel art. A theme is one JSON file: a palette and a character map per buddy, one character per pixel (two pixels per text row), `.` for none. Make a first draft from two pictures (stickers, drawings, photos on a plain background):
 
 ```sh
-node make-stickers.js kids first.png second.png
+node make-theme.js kids first.png second.png        # --height 26 --colours 12 by default
 ```
 
-It resizes them (with macOS `sips`), removes a solid background when the image has no transparency (a flood fill from the edges, with a soft edge), trims them and saves a mirrored copy of each, in `~/.claude/rex-panel/stickers/kids/`. That folder is outside the repository on purpose, since the pictures may be personal: copy it to another machine yourself. Add a `"lines"` object to its `theme.json` to give them their own words (same keys as `LINES.stickers` in `buddies.js`).
+It resizes them (with macOS `sips`), removes a solid background and a white sticker border, shrinks them to 26 pixels tall and reduces them to 12 colours, into `~/.claude/rex-panel/themes/kids.json`. An automatic draft blurs faces at this size, so touch up the eyes and mouth by hand in the file: a few pixels make the difference. Themes in `~/.claude/rex-panel/themes/` stay on this machine (pictures of people can be personal); put one in this repository's `themes/` folder to take it with you.
 
-Press <kbd>t</kbd> in any panel to switch theme; every panel follows, and new panels start with it (the choice is in `~/.claude/rex-panel/buddies-theme`). Stickers don't fly, so they hop instead, and they get their own games: ball, chase, "boo!", hugs and dance parties. The panel draws them as real images with the Kitty graphics protocol, which Rex supports, sized to 5 to 8 rows depending on the pane's height.
+Press <kbd>t</kbd> in any panel to switch theme; every panel follows, and new panels start with it (the choice is in `~/.claude/rex-panel/buddies-theme`). Drawn buddies don't fly, so they hop instead, and they have their own lines and games: ball, chase, "boo!", hugs and dance parties. A theme can set its own `"lines"` (same keys as `LINES.drawn` in `buddies.js`) and bubble colours (`"bubbles": { "dino": "#c44278", "bug": "#246e3c" }`, for the first and second buddy).
 
-They need a pane at least 24 rows tall (stickers need a few more). Press <kbd>b</kbd> in the panel to hide or show them. They read Claude's state from Rex (`rex block call program_status`, which Claude Code reports with the Program Status protocol, OSC 7501) once a second, and animate at 10 frames a second, redrawing only the lines that change.
+They need a pane at least 24 rows tall (taller themes need more). Press <kbd>b</kbd> in the panel to hide or show them. They read Claude's state from Rex (`rex block call program_status`, which Claude Code reports with the Program Status protocol, OSC 7501) once a second, and animate at 10 frames a second, redrawing only the lines that change.
 
 ## How it opens
 

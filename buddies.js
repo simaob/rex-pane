@@ -2,7 +2,7 @@
 // They react to what Claude is doing (working, waiting for you, idle, asleep),
 // celebrate commits, and get up to silly things in between.
 //
-//   const scene = createScene(theme);   // { kind: 'pixel' } or a sticker theme, see below
+//   const scene = createScene(theme);   // { kind: 'pixel' } or a drawn theme, see below
 //   scene.setStatus('working' | 'blocked' | 'done' | 'idle' | 'error', kind?)
 //   scene.event('prompt' | 'commit' | 'turn_done')
 //   scene.update(dtSeconds); scene.render(widthInCells) -> array of ANSI lines
@@ -95,7 +95,7 @@ function bugSprite(opts) {
 function under(a, b) { return a.split('').map((c, i) => (c === '.' && b[i] && b[i] !== '.' ? b[i] : c)).join(''); }
 
 // ---------- lines ----------
-// "a" is the dinosaur (or the first sticker), "b" the ladybug (or the second sticker).
+// "a" is the dinosaur (or a drawn theme's first buddy), "b" the ladybug (or the second).
 
 const LINES = {
   pixel: {
@@ -120,7 +120,7 @@ const LINES = {
     wake: ['*yawn*'],
     error: ['uh oh', 'oops...', 'that broke'],
   },
-  stickers: {
+  drawn: {
     busy: { a: ['working hard!', 'thinking...', 'so many files', 'beep boop', 'almost there', 'hmm...'],
             b: ['go go go!', 'I help!', 'faster!', 'yay!', 'ball later?'] },
     idle: { a: ['hehe', "let's play!", 'la la la', 'whee!', 'what now?', 'I am bored'],
@@ -155,23 +155,24 @@ function mergeLines(base, extra) {
 }
 
 // ---------- scene ----------
-// A theme is { kind: 'pixel' } (the dinosaur and the ladybug), or
-// { kind: 'stickers', rows, a: { w }, b: { w }, lines? }: two images the panel draws with
-// the Kitty graphics protocol, rows cells tall and w cells wide. The scene works out
-// where they go; render() lists them in lines.images.
+// A theme is { kind: 'pixel' } (the dinosaur and the ladybug), or a drawn theme:
+// { kind: 'drawn', palette: { K: [r, g, b], ... }, a: { rows }, b: { rows }, lines? },
+// two pixel-art buddies in the dinosaur's format (one character per pixel, '.' for
+// none), made with make-theme.js. Drawn buddies don't fly: they hop.
 
 function createScene(theme) {
   theme = theme || { kind: 'pixel' };
-  const pixel = theme.kind !== 'stickers';
-  const canvasRows = pixel ? 9 : theme.rows + 3;
+  const pixel = theme.kind !== 'drawn';
+  const aRows = pixel ? 6 : Math.ceil(theme.a.rows.length / 2);
+  const bRows = pixel ? 4 : Math.ceil(theme.b.rows.length / 2);
+  const canvasRows = pixel ? 9 : Math.max(aRows, bRows) + 3;
   const H = canvasRows * 2;                       // pixel rows: two per cell
-  const dW = pixel ? 14 : theme.a.w, bW = pixel ? 10 : theme.b.w;
-  const aRows = pixel ? 6 : theme.rows, bRows = pixel ? 4 : theme.rows;
+  const dW = pixel ? 14 : theme.a.rows[0].length, bW = pixel ? 10 : theme.b.rows[0].length;
   const bFlies = pixel;
-  const L = mergeLines(pixel ? LINES.pixel : LINES.stickers, theme.lines);
+  const L = mergeLines(pixel ? LINES.pixel : LINES.drawn, theme.lines);
 
   const s = {
-    t: 0, w: 60, pixel, canvasRows, H, dW, bW, aRows, bRows,
+    t: 0, w: 60, pixel, theme, canvasRows, H, dW, bW, aRows, bRows,
     status: 'idle', kind: null, idleSince: 0,
     dino: { x: 10, y: 0, vy: 0, facing: 1, walking: false, step: 0, bubble: null, blinkAt: 2, blink: 0, roar: 0, dizzy: 0 },
     bug: { x: 30, y: 0, vy: 0, facing: -1, walking: false, step: 0, bubble: null, flying: false, wingT: 0, perched: false, spin: 0 },
@@ -479,13 +480,12 @@ function draw(s) {
   const w = s.w, H = s.H, rows = s.canvasRows;
   const px = Array.from({ length: H }, () => new Array(w).fill(null));
   const put = (x, y, c) => { x = Math.round(x); y = Math.round(y); if (x >= 0 && x < w && y >= 0 && y < H && c) px[y][x] = c; };
-  const blit = (sprite, x0, bottomY) => {
+  const blit = (sprite, x0, bottomY, pal = PALETTE) => {
     const top = Math.round(bottomY) - sprite.length + 1;
-    sprite.forEach((row, j) => row.split('').forEach((ch, i) => { if (ch !== '.') put(x0 + i, top + j, PALETTE[ch]); }));
+    sprite.forEach((row, j) => row.split('').forEach((ch, i) => { if (ch !== '.') put(x0 + i, top + j, pal[ch]); }));
   };
 
   const d = s.dino, b = s.bug;
-  const images = [];
   if (s.pixel) {
     const legs = d.sleeping ? 'lie' : d.y > 0.5 ? 'tuck' : d.walking ? (Math.floor(d.step) % 2 ? 'walkA' : 'walkB') : 'stand';
     blit(dinoSprite({ facing: d.facing, legs, blink: d.blink > 0, sleep: d.sleeping, roar: d.roar > 0, dizzy: d.dizzy > 0 }), Math.round(d.x), H - 1 - d.y);
@@ -493,10 +493,11 @@ function draw(s) {
     blit(bugSprite({ facing: b.facing, flying, wing: Math.floor(b.wingT * 14) % 2, walking: b.walking, step: Math.floor(b.wingT * 6) % 2, sleep: d.sleeping && b.perched }),
       Math.round(b.x), H - 1 - b.y);
   } else {
-    // Stickers: a little bob while walking, drawn by the panel as images.
-    const bob = a => (a.walking && a.y <= 0 ? Math.abs(Math.sin(a.step * Math.PI)) * 1 : 0);
-    images.push({ who: 'a', flip: d.facing < 0, x: d.x, y: d.y + bob(d) });
-    images.push({ who: 'b', flip: b.facing < 0, x: b.x, y: b.y + bob(b) });
+    // Drawn buddies: mirrored to face the other way, and a one-pixel hop while walking.
+    const bob = a => (a.walking && a.y <= 0 && Math.floor(a.step) % 2 ? 1 : 0);
+    const pal = s.theme.palette;
+    blit(d.facing < 0 ? mirror(s.theme.a.rows) : s.theme.a.rows, Math.round(d.x), H - 1 - Math.round(d.y + bob(d)), pal);
+    blit(b.facing < 0 ? mirror(s.theme.b.rows) : s.theme.b.rows, Math.round(b.x), H - 1 - Math.round(b.y + bob(b)), pal);
   }
 
   if (s.ball) { const bx = Math.round(s.ball.x), by = H - 1 - Math.round(s.ball.y); put(bx, by, PALETTE.O); put(bx + 1, by, PALETTE.O); put(bx, by - 1, PALETTE.O); put(bx + 1, by - 1, PALETTE.O); }
@@ -532,8 +533,6 @@ function draw(s) {
   let ground = '';
   for (let col = 0; col < w; col++) ground += (col * 7) % 23 === 3 ? '\x1b[38;2;108;194;74mʷ' + RESET : '\x1b[90m▔' + RESET;
   lines.push(ground);
-  lines.images = images;   // for stickers: where to place each image
-  lines.canvasTop = 3;     // the canvas starts below the three bubble rows
   return lines;
 }
 
@@ -541,12 +540,12 @@ function draw(s) {
 // speaker), bold white text on a dark fill. Both buddies can talk at once: the second
 // bubble moves aside when they would overlap.
 const BUBBLE = { dino: [46, 125, 50], bug: [198, 40, 40] };
-const BUBBLE_STICKERS = { dino: [196, 66, 120], bug: [36, 110, 60] };
+const BUBBLE_DRAWN = { dino: [196, 66, 120], bug: [36, 110, 60] };
 
 function bubbleRows(s, w) {
   const cells = [0, 1, 2].map(() => new Array(w).fill(null));
   const placed = [];
-  const colours = s.pixel ? BUBBLE : BUBBLE_STICKERS;
+  const colours = s.pixel ? BUBBLE : (s.theme.bubbles || BUBBLE_DRAWN);
   const speakers = [
     { a: s.dino, spriteW: s.dW, colour: colours.dino },
     { a: s.bug, spriteW: s.bW, colour: colours.bug },
