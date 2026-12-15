@@ -231,6 +231,10 @@ function createScene(theme) {
 
   function say(who, text, secs) { if (text) s[who].bubble = { text: pick(text), until: s.t + (secs || 2.5) }; }
 
+  // The middle of the stage, where they meet to hug, bicker or sleep: at Christmas the
+  // middle of the space left of the tree.
+  function centre() { return (s.w - (season === 'christmas' ? TREE_BIG[0].length + 2 : 0)) / 2; }
+
   function walkTo(a, tx, speed, dt) {
     const d = tx - a.x;
     if (Math.abs(d) < 0.3) { a.walking = false; return true; }
@@ -364,7 +368,7 @@ function createScene(theme) {
       // They walk up to each other and squabble, a line each, louder every time,
       // then turn their backs.
       if (!a.convo) { a.convo = pick(L.bicker); a.i = 0; }
-      const mid = clamp(s.w / 2 - (dW + bW) / 2 - 1, 0, maxX());
+      const mid = clamp(centre() - (dW + bW) / 2 - 1, 0, maxX());
       if (!a.ready) {
         const d1 = walkTo(s.dino, mid, 6, dt);
         const d2 = bFlies ? flyTo(s.bug, clamp(mid + dW + 1, 0, maxBX()), 4, 8, dt) : walkTo(s.bug, clamp(mid + dW + 1, 0, maxBX()), 6, dt);
@@ -389,7 +393,7 @@ function createScene(theme) {
       return a.t - a.at > 2;
     },
     hug(a, dt) {
-      const mid = clamp(s.w / 2 - (dW + bW) / 2, 0, maxX());
+      const mid = clamp(centre() - (dW + bW) / 2, 0, maxX());
       const d1 = walkTo(s.dino, mid, 6, dt);
       const d2 = flyTo(s.bug, mid + dW - 1, 2, 7, dt);
       if (d1 && d2 && !a.hugged) {
@@ -420,7 +424,7 @@ function createScene(theme) {
       return false;
     },
     sleep(a, dt) {
-      walkTo(s.dino, clamp(s.w / 2 - dW / 2, 0, maxX()), 3, dt);
+      walkTo(s.dino, clamp(centre() - dW / 2, 0, maxX()), 3, dt);
       if (!s.dino.walking) {
         s.dino.sleeping = true;
         if (bFlies) {
@@ -571,7 +575,8 @@ function draw(s) {
 
   // Behind the buddies: the tree and the snow.
   if (christmas) {
-    blit(TREE, w - TREE[0].length - 1, H - 1, TREE_PALETTE);
+    const tree = H - 2 >= TREE_BIG.length ? TREE_BIG : TREE_SMALL;
+    blit(tree, w - tree[0].length - 1, H - 1, TREE_PALETTE);
     for (const f of s.snow) put(f.x, H - 1 - f.y, SNOW);
   }
 
@@ -664,22 +669,38 @@ function withFace(spec, face) {
 
 // ---------- Christmas ----------
 
-const TREE = [
-  '....Y....',
-  '...YYY...',
-  '....G....',
-  '...GGG...',
-  '..GGRGG..',
-  '...GGG...',
-  '..GGGGG..',
-  '.GGBGGYG.',
-  '..GGGGG..',
-  '.GGGGRGG.',
-  'GGYGGGGBG',
-  '....T....',
-  '...TTT...',
+// The Christmas tree: three tiers, ornaments, a garland of lights and a pot. Scenes too
+// short for it (the dinosaur's) get it without the middle tier.
+const TREE_BIG = [
+  '........Y........',
+  '.......YYY.......',
+  '........Y........',
+  '........G........',
+  '.......GGG.......',
+  '......GGGRG......',
+  '.....GYGGGGG.....',
+  '....ggggggggg....',
+  '......GGGGG......',
+  '.....GGGGGBG.....',
+  '....GRGLLGGGG....',
+  '...GGGGGGLLGYG...',
+  '..ggggggggggggg..',
+  '.....GYGGGGG.....',
+  '....LLGGGGRGG....',
+  '...GGGLLBGGGGG...',
+  '..GRGGGGGLLGGYG..',
+  '.GGGGBGGGGGLLGGG.',
+  'ggggggggggggggggg',
+  '.......TTT.......',
+  '.......TTT.......',
+  '.....PPPPPPP.....',
+  '......ppppp......',
 ];
-const TREE_PALETTE = { Y: [245, 190, 40], G: [40, 140, 70], R: [214, 40, 40], B: [70, 130, 230], T: [120, 80, 50] };
+const TREE_SMALL = [...TREE_BIG.slice(0, 8), ...TREE_BIG.slice(13, 20), ...TREE_BIG.slice(21)];
+const TREE_PALETTE = {
+  Y: [245, 190, 40], G: [40, 140, 70], g: [28, 104, 52], R: [214, 40, 40], B: [70, 130, 230],
+  L: [252, 236, 180], T: [120, 80, 50], P: [178, 48, 48], p: [138, 34, 40],
+};
 const SNOW = [175, 198, 230];
 const SNOW_GROUND = [205, 218, 238];
 const HAT_RED = [214, 40, 40], HAT_TRIM = [232, 234, 240];

@@ -130,6 +130,6 @@ toSVG(frame({ theme: 'kids', seedValue: 7, until: st => st.act && st.act.name ==
 
 // Christmas, a squabble about Santa.
 toSVG(frame({
-  theme: 'kids', season: 'christmas', seedValue: 11,
+  theme: 'kids', season: 'christmas', seedValue: 11, width: 62,
   until: st => st.act && st.act.name === 'bicker' && st.act.i === 2 && /Santa/.test(st.act.convo[0]) && talking(st),
 }), out('christmas.svg'));
