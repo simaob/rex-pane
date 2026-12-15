@@ -1,6 +1,6 @@
 # rex-pane
 
-A side panel for [Claude Code](https://claude.com/claude-code) sessions running in [Rex](https://www.superlogical.com/rex). It sits on the right of the Claude pane and keeps the key facts about the conversation in view, under your Claude plan usage. The usage also goes to the macOS menu bar, so you see it outside Rex too.
+A side panel for [Claude Code](https://claude.com/claude-code) sessions running in [Rex](https://www.superlogical.com/rex) or [Zellij](https://zellij.dev). It sits on the right of the Claude pane and keeps the key facts about the conversation in view, under your Claude plan usage. The usage also goes to the macOS menu bar, so you see it outside Rex too.
 
 ```
  CLAUDE PLAN  updated just now
@@ -82,12 +82,21 @@ Press <kbd>t</kbd> in any panel to switch theme; every panel follows, and new pa
 
 The pictures in this README are drawn by the scene itself: `node docs/make-art.js` runs it with seeded random numbers, stops on a chosen moment and saves the frame as an SVG. Run it again after changing the buddies.
 
-They need a pane at least 24 rows tall (taller themes need more). Press <kbd>b</kbd> in the panel to hide or show them. They read Claude's state from Rex (`rex block call program_status`, which Claude Code reports with the Program Status protocol, OSC 7501) once a second, and animate at 10 frames a second, redrawing only the lines that change.
+They need a pane at least 24 rows tall (taller themes need more). Press <kbd>b</kbd> in the panel to hide or show them. In Rex, they read Claude's state from Rex (`rex block call program_status`, which Claude Code reports with the Program Status protocol, OSC 7501) once a second. In Zellij, Claude Code's hooks write it to a file. They animate at 10 frames a second, redrawing only the lines that change.
 
 ## How it opens
 
-- **On its own**: when a Claude session starts in a Rex pane at least 200 columns wide, the panel opens beside it. It follows the new conversation after `/clear` and closes when Claude exits.
-- **With a key**: <kbd>Shift</kbd>+<kbd>Cmd</kbd>+<kbd>I</kbd> opens or closes the panel for the Claude session in the current tab, at any width. The command palette has it as "Toggle Claude Conversation Panel". Press <kbd>q</kbd> in the panel to close it.
+- **On its own**: when a Claude session starts in a pane at least 200 columns wide, the panel opens beside it. It follows the new conversation after `/clear` and closes when Claude exits.
+- **With a key, in Rex**: <kbd>Shift</kbd>+<kbd>Cmd</kbd>+<kbd>I</kbd> opens or closes the panel for the Claude session in the current tab, at any width. The command palette has it as "Toggle Claude Conversation Panel".
+- **With a command, in Zellij**: run `~/.claude/rex-panel/rex-panel.sh toggle` in any other pane of Claude's tab. There is a key too, but it is off by default (see below).
+
+Press <kbd>q</kbd> in the panel to close it.
+
+### The key in Zellij
+
+`./install.sh --zellij-key` adds <kbd>Shift</kbd>+<kbd>Cmd</kbd>+<kbd>I</kbd> to Zellij's `config.kdl`. The terminal has to pass <kbd>Cmd</kbd> keys on to Zellij (the Kitty keyboard protocol). To use another key, change `Super Shift i` in `config/zellij.kdl` and run `./install.sh` again.
+
+It is off by default because Zellij on macOS sometimes crashes when panes open and close quickly ([zellij#5423](https://github.com/zellij-org/zellij/issues/5423), open in December 2026), and a Zellij key can only run a command by opening a pane for it. In a stress test on Zellij 0.45.1, a key that ran nothing but `sleep` crashed it about once in 120 presses, and that ends every program in the session. The command above opens no extra pane, and 670 runs of it in open sessions caused no crash.
 
 ## Plan usage in the menu bar
 
@@ -97,7 +106,7 @@ The icon is `swiftbar/claude-icon.png`, drawn by `node swiftbar/make-icon.js` (n
 
 ## Install
 
-You need Rex 1.0 or later, Claude Code, Node.js, `jq` and `git`.
+You need Rex 1.0 or later or Zellij (tested with 0.45.1), Claude Code, Node.js, `jq` and `git`.
 
 ```sh
 git clone <this repo> ~/Dev/rex-pane
@@ -107,9 +116,9 @@ git clone <this repo> ~/Dev/rex-pane
 The script:
 
 1. links `panel.js`, `rex-panel.sh`, `usage.js` and `statusline.sh` into `~/.claude/rex-panel/`, so a `git pull` updates the installed panel;
-2. adds a SessionStart and a SessionEnd hook to `~/.claude/settings.json` (from `config/claude-settings.json`);
+2. adds a SessionStart and a SessionEnd hook to `~/.claude/settings.json` (from `config/claude-settings.json`), and, if you have Zellij, the hooks that follow Claude's state (from `config/claude-settings-zellij.json`);
 3. wraps your status line: `statusLine.command` becomes `statusline.sh`, which saves the plan usage and then runs your own command (kept in `~/.claude/rex-panel/statusline-inner`), so the status line looks the same;
-4. adds the `claude_panel` action and its key to Rex's `init.lua` (from `config/init.lua`, between `-- >>> rex-pane` and `-- <<< rex-pane`), then reloads the Rex config;
+4. if you have Rex, adds the `claude_panel` action and its key to Rex's `init.lua` (from `config/init.lua`, between `-- >>> rex-pane` and `-- <<< rex-pane`), then reloads the Rex config. With `--zellij-key`, it also adds the key to Zellij's `config.kdl` (from `config/zellij.kdl`, between the same markers);
 5. if SwiftBar is installed, links `swiftbar/claude-usage.30s.sh` into its plugin folder (setting the folder to `~/.config/swiftbar/plugins` if SwiftBar has none yet).
 
 If your Homebrew belongs to another account, `--with-swiftbar` can't install SwiftBar. Install it from that account (`brew install --cask swiftbar`) or download it from [swiftbar.app](https://swiftbar.app) into `~/Applications`, then run `./install.sh` again.
@@ -135,7 +144,9 @@ To use another key, change `shift+cmd+i` in `config/init.lua` and run `./install
 
 ## How it works
 
-- `rex-panel.sh hook-start` runs when a Claude session starts. It writes the session's transcript path and working directory to `~/.claude/rex-panel/state/<block>.json`, keyed by the Rex pane (`$REX_BLOCK`), and opens the panel if the pane is wide enough. Outside Rex it does nothing.
+- `rex-panel.sh hook-start` runs when a Claude session starts. It writes the session's transcript path and working directory to `~/.claude/rex-panel/state/<block>.json`, keyed by the Rex pane (`$REX_BLOCK`) or the Zellij one (`zellij:<session>:<pane number>`), and opens the panel if the pane is wide enough. Outside both it does nothing. In Zellij inside Rex, the panel opens in Zellij.
+- `rex-panel.sh hook-status` runs on Claude's other events, in Zellij only. It writes what Claude is doing to `state/<block>.status`: working, blocked, done, idle or error.
+- In Zellij, the script finds a panel by the command it runs, not by a saved pane number: Zellij can renumber panes when it brings back a dead session.
 - `panel.js <block>` reads that state file and the transcript (`~/.claude/projects/…/<session>.jsonl`) incrementally, and redraws once a second when something changed. It runs `git` in each repository the session edited or committed to, to check which edited files still have changes.
 - **Commits** come from the transcript, not from `git log` alone: the panel finds each `git commit` the session ran, reads the subject from the command (`-m` or a heredoc) and looks for a commit with that subject made after the call. A commit with no subject in its command is matched by time instead. That keeps other sessions' commits to the same repository out. It follows `cd` and `git -C` in the command, so commits to another repository count too, shown with that repository's name.
 - **Plan usage**: Claude Code sends the 5-hour and weekly usage (`rate_limits`) to the status line each time it updates it. `statusline.sh` saves them to `~/.claude/rex-panel/usage.json`; all sessions share the account's limits. Idle sessions refresh their status line too, with the figures from their last reply, so the figures are dated by the session's last transcript write and older ones never replace newer ones. `usage.js` reads it for the panel and the menu bar, and falls back to ccstatusline's cache (`~/.cache/ccstatusline/usage*.json`) when that is newer. When a window's reset time has passed, it shows 0% until fresh figures arrive. The account comes from `oauthAccount` in `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`), which holds no tokens. `node usage.js` prints both.
@@ -147,10 +158,12 @@ To use another key, change `shift+cmd+i` in `config/init.lua` and run `./install
 - **See what the panel would show for any transcript**: `node panel.js x --once ~/.claude/projects/<project>/<session>.jsonl`
 - **Log**: `~/.claude/rex-panel/panel.log` has the output of failed splits.
 - **The panel opens at half width**: the Rex Mac app ignores `rex split --ratio`, so the script moves the border with the `session.resize_pane` API right after the split. If the API changes, that call is the place to look.
-- **The key does nothing**: run `rex keymap` and check that `shift+cmd+i` maps to `claude_panel`, and `rex config check` for errors.
+- **The panel doesn't open in Zellij**: look in the log. If the session was renamed, the panes opened before that still have the old name, so start Claude in a new pane.
+- **The key does nothing in Rex**: run `rex keymap` and check that `shift+cmd+i` maps to `claude_panel`, and `rex config check` for errors.
 
 ## Limitations
 
+- In Zellij, the buddies keep asking for a yes after you approve a command, until it finishes: Claude Code has no hook for the approval itself.
 - Files changed by shell commands (`sed`, `mv`, scripts) only show up when Claude Code records them as edits.
 - A commit amended or rebased into a different subject is no longer matched.
 - Subagent work isn't counted.

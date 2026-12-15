@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Conversation panel for a Claude Code session running in a Rex pane.
-// Usage: node panel.js <claude-block-id>
+// Conversation panel for a Claude Code session running in a Rex or Zellij pane.
+// Usage: node panel.js <claude-block-id>   (in Zellij: zellij:<session>:<pane number>)
 // Reads ~/.claude/rex-panel/state/<block>.json (written by the SessionStart hook)
 // to find the session's transcript, and redraws when the transcript changes.
 
@@ -19,6 +19,7 @@ if (!claudeBlock) {
 const STATE_DIR = path.join(os.homedir(), '.claude/rex-panel/state');
 const stateFile = path.join(STATE_DIR, claudeBlock.replace(/[^A-Za-z0-9_-]/g, '_') + '.json');
 const REX = process.env.REX_PANEL_REX || 'rex';
+const zellij = (claudeBlock.match(/^zellij:(.*):(\d+)$/) || []).slice(1);  // [session, pane number]
 
 // ---------- state file ----------
 
@@ -548,10 +549,34 @@ function tick(force) {
   render();
 }
 
+// In Zellij the state comes from Claude Code's hooks: rex-panel.sh hook-status writes it to a file.
+const statusFile = stateFile.replace(/\.json$/, '.status');
+let lastCheck = Date.now();
+function pollZellij() {
+  let status = 'idle';
+  try { status = fs.readFileSync(statusFile, 'utf8').trim(); } catch { /* none yet */ }
+  if (status) {
+    lastStatus = status.split(' ');
+    if (scene) scene.setStatus(...lastStatus);
+  }
+  // Close with the Claude pane. An error isn't a reason to: the session may have been renamed.
+  if (polling || Date.now() - lastCheck < 5000) return;
+  polling = true;
+  lastCheck = Date.now();
+  execFile('zellij', ['-s', zellij[0], 'action', 'list-panes', '--json', '--all'], { timeout: 4000 }, (err, stdout) => {
+    polling = false;
+    if (err) return;
+    try {
+      if (!JSON.parse(stdout).some(p => !p.is_plugin && p.id === Number(zellij[1]) && !p.exited)) quit(0);
+    } catch { /* ignore */ }
+  });
+}
+
 // Claude reports its state to Rex (OSC 7501): working, blocked, done, idle or error.
 let lastAlive = Date.now();
 let polling = false;
 function pollStatus() {
+  if (zellij.length) return pollZellij();
   if (polling) return;
   polling = true;
   execFile(REX, ['block', 'call', '-b', claudeBlock, 'program_status'], { timeout: 4000 }, (err, stdout) => {
@@ -599,6 +624,10 @@ if (process.stdin.isTTY) {
 process.stdout.on('resize', redrawAll);
 process.on('SIGTERM', () => quit(0));
 process.on('SIGHUP', () => quit(0));
+// The pane can close in the middle of a redraw. Without these, Node tries to report the failed write on
+// the terminal that is gone, and hangs there for good.
+process.stdout.on('error', () => process.exit(0));
+process.stdin.on('error', () => process.exit(0));
 
 setupScene(chosenTheme());
 tick(true);

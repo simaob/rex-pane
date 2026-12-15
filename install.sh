@@ -1,9 +1,11 @@
 #!/bin/bash
-# Install the Claude conversation panel for Rex on this machine.
+# Install the Claude conversation panel for Rex and Zellij, whichever this machine has.
 #
 #   ./install.sh                  link the scripts, add the Claude Code hooks, wrap the status line,
 #                                 add the Rex key binding, and add the menu bar item if SwiftBar is installed
 #   ./install.sh --with-swiftbar  the same, installing SwiftBar with Homebrew first (macOS)
+#   ./install.sh --zellij-key     the same, adding the key binding to Zellij too (see the README: on macOS
+#                                 Zellij can crash when a key runs a command)
 #   ./install.sh --uninstall      remove all of it
 #
 # Safe to run again: it replaces what an earlier install added instead of adding it twice.
@@ -18,8 +20,11 @@ WRAPPER='bash "$HOME/.claude/rex-panel/statusline.sh"'
 SWIFTBAR_PLUGIN="claude-usage.30s.sh"
 BEGIN='-- >>> rex-pane'
 END='-- <<< rex-pane'
+ZJ_BEGIN='// >>> rex-pane'
+ZJ_END='// <<< rex-pane'
 
-need() { command -v "$1" >/dev/null 2>&1 || { echo "rex-pane: '$1' is not installed or not on PATH" >&2; exit 1; }; }
+have() { command -v "$1" >/dev/null 2>&1; }
+need() { have "$1" || { echo "rex-pane: '$1' is not installed or not on PATH" >&2; exit 1; }; }
 
 backup_once() { [ -f "$1" ] && [ ! -f "$1.bak-rex-pane" ] && cp "$1" "$1.bak-rex-pane" || true; }
 
@@ -27,14 +32,30 @@ backup_once() { [ -f "$1" ] && [ ! -f "$1.bak-rex-pane" ] && cp "$1" "$1.bak-rex
 strip_hooks() {
   jq '
     def strip: map(select(([.hooks[]?.command // ""] | any(test("rex-panel\\.sh"))) | not));
-    if .hooks then
-      .hooks.SessionStart = ((.hooks.SessionStart // []) | strip)
-      | .hooks.SessionEnd = ((.hooks.SessionEnd // []) | strip)
-    else . end'
+    if .hooks then .hooks |= (map_values(strip) | with_entries(select(.value | length > 0))) else . end'
 }
 
-# Print init.lua without the block between the markers.
-strip_lua() { awk -v b="$BEGIN" -v e="$END" '$0==b{skip=1;next} $0==e{skip=0;next} !skip' "$1"; }
+# Print a file without the block between two markers.
+strip_block() { awk -v b="$2" -v e="$3" '$0==b{skip=1;next} $0==e{skip=0;next} !skip' "$1"; }
+strip_lua() { strip_block "$1" "$BEGIN" "$END"; }
+
+# The config file Zellij reads, whether or not it exists yet.
+zellij_config() {
+  local f
+  f="$(zellij setup --check 2>/dev/null | sed -n 's/^\[LOOKING FOR CONFIG FILE FROM\]: "\(.*\)"$/\1/p')"
+  printf '%s' "${f:-${ZELLIJ_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/zellij}/config.kdl}"
+}
+
+# Print the Zellij config with our key in it. Zellij reads one keybinds block, so the key goes inside
+# yours if there is one. Fails if that block doesn't open on a line of its own.
+add_zellij_key() {
+  if ! grep -q '^keybinds' "$1"; then
+    cat "$1"; echo; echo "$ZJ_BEGIN"; echo 'keybinds {'; cat "$REPO/config/zellij.kdl"; echo '}'; echo "$ZJ_END"
+  elif grep -qE '^keybinds[^{]*\{[[:space:]]*(//.*)?$' "$1"; then
+    awk -v b="$ZJ_BEGIN" -v e="$ZJ_END" -v f="$REPO/config/zellij.kdl" '{print}
+      !done && /^keybinds[^{]*\{[[:space:]]*(\/\/.*)?$/ {print b; while ((getline line < f) > 0) print line; print e; done=1}' "$1"
+  else return 1; fi
+}
 
 swiftbar_dir() {
   local d
@@ -58,7 +79,14 @@ if [ "${1:-}" = "--uninstall" ]; then
   if [ -f "$REX_INIT" ]; then
     tmp="$(mktemp)"; strip_lua "$REX_INIT" > "$tmp" && mv "$tmp" "$REX_INIT"
     echo "Removed the key binding from $REX_INIT."
-    command -v rex >/dev/null 2>&1 && reload_rex || true
+    have rex && reload_rex || true
+  fi
+  if have zellij; then
+    zj="$(zellij_config)"
+    if [ -f "$zj" ] && grep -qxF "$ZJ_BEGIN" "$zj"; then
+      tmp="$(mktemp)"; strip_block "$zj" "$ZJ_BEGIN" "$ZJ_END" > "$tmp" && cat "$tmp" > "$zj"; rm -f "$tmp"
+      echo "Removed the key binding from $zj."
+    fi
   fi
   # Put the status line back as it was before the install.
   if [ -f "$SETTINGS" ] && jq -e '.statusLine.command // "" | test("rex-panel/statusline\\.sh")' "$SETTINGS" >/dev/null; then
@@ -87,7 +115,7 @@ fi
 
 need jq
 need node
-need rex
+have rex || have zellij || { echo "rex-pane: neither 'rex' nor 'zellij' is installed or on PATH" >&2; exit 1; }
 
 # 1. Scripts: symlinks, so a git pull updates the installed panel.
 mkdir -p "$DEST/state"
@@ -95,16 +123,17 @@ chmod +x "$REPO/panel.js" "$REPO/rex-panel.sh" "$REPO/usage.js" "$REPO/statuslin
 for f in panel.js rex-panel.sh usage.js statusline.sh; do ln -sfn "$REPO/$f" "$DEST/$f"; done
 echo "Linked $DEST -> $REPO."
 
-# 2. Claude Code hooks.
+# 2. Claude Code hooks. Rex already knows what Claude is doing; Zellij needs a few more hooks for that.
 mkdir -p "$(dirname "$SETTINGS")"
 [ -f "$SETTINGS" ] || echo '{}' > "$SETTINGS"
 backup_once "$SETTINGS"
+hooks=("$REPO/config/claude-settings.json")
+if have zellij; then hooks+=("$REPO/config/claude-settings-zellij.json"); fi
 tmp="$(mktemp)"
-strip_hooks < "$SETTINGS" | jq --slurpfile add "$REPO/config/claude-settings.json" '
-  .hooks.SessionStart = ((.hooks.SessionStart // []) + $add[0].hooks.SessionStart)
-  | .hooks.SessionEnd = ((.hooks.SessionEnd // []) + $add[0].hooks.SessionEnd)' > "$tmp"
+strip_hooks < "$SETTINGS" | jq --slurpfile add <(cat "${hooks[@]}") '
+  reduce ($add[].hooks | to_entries[]) as $e (.; .hooks[$e.key] = ((.hooks[$e.key] // []) + $e.value))' > "$tmp"
 mv "$tmp" "$SETTINGS"
-echo "Added the SessionStart and SessionEnd hooks to $SETTINGS."
+echo "Added the hooks to $SETTINGS."
 
 # 3. Status line: keep your command, and wrap it so it also saves the plan usage.
 current="$(jq -r '.statusLine.command // empty' "$SETTINGS")"
@@ -120,14 +149,36 @@ else
 fi
 
 # 4. Rex action and key binding.
-mkdir -p "$(dirname "$REX_INIT")"
-touch "$REX_INIT"
-backup_once "$REX_INIT"
-tmp="$(mktemp)"
-{ strip_lua "$REX_INIT"; echo; cat "$REPO/config/init.lua"; } | cat -s > "$tmp"
-mv "$tmp" "$REX_INIT"
-echo "Added the claude_panel action and shift+cmd+i to $REX_INIT."
-reload_rex
+if have rex; then
+  mkdir -p "$(dirname "$REX_INIT")"
+  touch "$REX_INIT"
+  backup_once "$REX_INIT"
+  tmp="$(mktemp)"
+  { strip_lua "$REX_INIT"; echo; cat "$REPO/config/init.lua"; } | cat -s > "$tmp"
+  mv "$tmp" "$REX_INIT"
+  echo "Added the claude_panel action and shift+cmd+i to $REX_INIT."
+  reload_rex
+else
+  echo "'rex' isn't on PATH, so no Rex key binding."
+fi
+
+# 4b. Zellij key binding: only when asked for, or when an earlier install added it.
+if have zellij; then zj="$(zellij_config)"; fi
+if have zellij && { [ "${1:-}" = "--zellij-key" ] || grep -qxF "$ZJ_BEGIN" "$zj" 2>/dev/null; }; then
+  mkdir -p "$(dirname "$zj")"
+  touch "$zj"
+  backup_once "$zj"
+  old="$(mktemp)"; tmp="$(mktemp)"
+  strip_block "$zj" "$ZJ_BEGIN" "$ZJ_END" > "$old"
+  if add_zellij_key "$old" > "$tmp" && zellij --config "$tmp" setup --check >/dev/null 2>&1; then
+    cat "$tmp" > "$zj"   # not mv: the config may be a symlink into your dotfiles
+    echo "Added shift+cmd+i to $zj."
+  else
+    echo "rex-pane: couldn't add the key to $zj, so it is unchanged. Add this to its keybinds block yourself:" >&2
+    cat "$REPO/config/zellij.kdl" >&2
+  fi
+  rm -f "$old" "$tmp"
+fi
 
 # 5. Menu bar item, through SwiftBar (macOS).
 if [ "${1:-}" = "--with-swiftbar" ] && ! swiftbar_installed; then
@@ -151,5 +202,7 @@ else
 fi
 
 echo
-echo "Done. New Claude sessions in wide Rex panes get the panel; shift+cmd+i toggles it."
+echo "Done. New Claude sessions in wide panes get the panel. To open or close it yourself:"
+if have rex; then echo "  Rex: shift+cmd+i"; fi
+if have zellij; then echo "  Zellij: run ~/.claude/rex-panel/rex-panel.sh toggle in another pane of Claude's tab$(grep -qxF "$ZJ_BEGIN" "$zj" 2>/dev/null && echo ', or press shift+cmd+i' || true)"; fi
 echo "Sessions that were already running need a restart (exit, then 'claude --continue')."

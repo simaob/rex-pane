@@ -1,0 +1,13 @@
+    // Claude conversation panel (rex-pane repo): shift+cmd+i opens or closes it beside
+    // the Claude session in the current tab. It opens on its own in wide panes.
+    shared_among "normal" "locked" {
+        bind "Super Shift i" {
+            Run "bash" "-c" "\"$HOME/.claude/rex-panel/rex-panel.sh\" toggle || sleep 3" {
+                floating true
+                close_on_exit true
+                name "Claude panel"
+                width "50%"
+                height 4
+            }
+        }
+    }
