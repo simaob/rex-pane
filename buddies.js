@@ -2,7 +2,7 @@
 // They react to what Claude is doing (working, waiting for you, idle, asleep),
 // celebrate commits, and get up to silly things in between.
 //
-//   const scene = createScene();
+//   const scene = createScene(theme);   // { kind: 'pixel' } or a sticker theme, see below
 //   scene.setStatus('working' | 'blocked' | 'done' | 'idle' | 'error', kind?)
 //   scene.event('prompt' | 'commit' | 'turn_done')
 //   scene.update(dtSeconds); scene.render(widthInCells) -> array of ANSI lines
@@ -95,45 +95,91 @@ function bugSprite(opts) {
 function under(a, b) { return a.split('').map((c, i) => (c === '.' && b[i] && b[i] !== '.' ? b[i] : c)).join(''); }
 
 // ---------- lines ----------
+// "a" is the dinosaur (or the first sticker), "b" the ladybug (or the second sticker).
 
 const LINES = {
-  busy: {
-    dino: ['on it!', 'thinking...', 'reading files', 'beep boop', '*types furiously*', 'so many tokens', 'hmm, interesting', 'almost...'],
-    bug: ['go go go!', 'you got this', 'coffee?', 'zoom zoom', 'ooh shiny code', 'wheee'],
+  pixel: {
+    busy: { a: ['on it!', 'thinking...', 'reading files', 'beep boop', '*types furiously*', 'so many tokens', 'hmm, interesting', 'almost...'],
+            b: ['go go go!', 'you got this', 'coffee?', 'zoom zoom', 'ooh shiny code', 'wheee'] },
+    idle: { a: ['rawr', 'snack time?', 'what next?', 'I like commits', 'stretching...', 'la la la'],
+            b: ['hehe', 'catch me!', 'boop', '*buzz*', 'nice day', 'tag, you are it'] },
+    attention: { permission: ['psst! Claude needs a yes', 'permission please!', 'can it run that?'],
+                 question: ['Claude has a question!', 'hey! over here!', 'your turn!'],
+                 auth: ['login needed!', 'Claude wants a password'],
+                 other: ['hey! over here!', 'Claude needs you!'],
+                 b: ['!!!', 'hey you!', 'over here!'] },
+    scare: { a: ['RAWR!'], b: ['eek!'], after: ['hehe, so scary'] },
+    party: { a: ['committed!', 'ship it!', 'git push it!'], b: ['yay!', 'woohoo!', 'party!'] },
+    greet: { a: ['let me see', 'on it!', 'yes boss'], b: ['ooh, a new task!', 'new prompt!', 'here we go'] },
+    finished: { a: ['all done!', 'done and dusted', 'ta-da!'], b: ['high five!'] },
+    ball: { start: ['catch!'], hit: ['boop!'], end: ['ow, my nose'] },
+    chase: { start: ['catch me!'], end: ['so fast...', 'next time!', 'phew'] },
+    dance: ['dance break!'],
+    hug: { a: ['buddy!'], b: ['hug!'] },
+    perch: { sit: ['comfy', 'nice view', 'hi!'], pre: ['ah... ah...'], sneeze: ['ACHOO!'], fly: ['wheeee'] },
+    wake: ['*yawn*'],
+    error: ['uh oh', 'oops...', 'that broke'],
   },
-  attention: {
-    permission: ['psst! Claude needs a yes', 'permission please!', 'can it run that?'],
-    question: ['Claude has a question!', 'hey! over here!', 'your turn!'],
-    auth: ['login needed!', 'Claude wants a password'],
-    other: ['hey! over here!', 'Claude needs you!'],
-  },
-  idle: {
-    dino: ['rawr', 'snack time?', 'what next?', 'I like commits', 'stretching...', 'la la la'],
-    bug: ['hehe', 'catch me!', 'boop', '*buzz*', 'nice day', 'tag, you are it'],
+  stickers: {
+    busy: { a: ['working hard!', 'thinking...', 'so many files', 'beep boop', 'almost there', 'hmm...'],
+            b: ['go go go!', 'I help!', 'faster!', 'yay!', 'ball later?'] },
+    idle: { a: ['hehe', "let's play!", 'la la la', 'whee!', 'what now?', 'I am bored'],
+            b: ['ball!', 'again!', 'hehe', 'look!', 'catch!', 'mine!'] },
+    attention: { permission: ['Claude needs a yes!', 'psst! permission please'],
+                 question: ['Claude has a question!', 'come and look!'],
+                 auth: ['login needed!'],
+                 other: ['come here!', 'Claude needs you!'],
+                 b: ['hey!', 'look look!', 'come!'] },
+    scare: { a: ['BOO!'], b: ['eek!'], after: ['hehe, again!'] },
+    party: { a: ['committed!', 'ship it!', 'hooray!'], b: ['yay!', 'woohoo!', 'GOAL!'] },
+    greet: { a: ['let me see', 'on it!'], b: ['a new task!', 'ooh, what is it?'] },
+    finished: { a: ['all done!', 'ta-da!'], b: ['high five!'] },
+    ball: { start: ['catch!'], hit: ['GOAL!', 'kick!'], end: ['oops!'] },
+    chase: { start: ['catch me!'], end: ['so fast...', 'got you!', 'phew'] },
+    dance: ['dance party!'],
+    hug: { a: ['hug!'], b: ['hug!'] },
+    wake: ['*yawn*'],
+    error: ['uh oh', 'oops...'],
   },
 };
 
-const pick = a => a[Math.floor(Math.random() * a.length)];
+const pick = a => (Array.isArray(a) ? a[Math.floor(Math.random() * a.length)] : a);
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
+function mergeLines(base, extra) {
+  if (!extra) return base;
+  const out = { ...base };
+  for (const [k, v] of Object.entries(extra)) out[k] = v && typeof v === 'object' && !Array.isArray(v) ? { ...base[k], ...v } : v;
+  return out;
+}
+
 // ---------- scene ----------
+// A theme is { kind: 'pixel' } (the dinosaur and the ladybug), or
+// { kind: 'stickers', rows, a: { w }, b: { w }, lines? }: two images the panel draws with
+// the Kitty graphics protocol, rows cells tall and w cells wide. The scene works out
+// where they go; render() lists them in lines.images.
 
-const CANVAS_ROWS = 9;            // cells; 2 pixels each
-const H = CANVAS_ROWS * 2;        // pixel rows
-const DINO_W = 14, BUG_W = 10;
+function createScene(theme) {
+  theme = theme || { kind: 'pixel' };
+  const pixel = theme.kind !== 'stickers';
+  const canvasRows = pixel ? 9 : theme.rows + 3;
+  const H = canvasRows * 2;                       // pixel rows: two per cell
+  const dW = pixel ? 14 : theme.a.w, bW = pixel ? 10 : theme.b.w;
+  const aRows = pixel ? 6 : theme.rows, bRows = pixel ? 4 : theme.rows;
+  const bFlies = pixel;
+  const L = mergeLines(pixel ? LINES.pixel : LINES.stickers, theme.lines);
 
-function createScene() {
   const s = {
-    t: 0, w: 60,
-    status: 'idle', kind: null, idleSince: 0, lastStatus: 'idle',
+    t: 0, w: 60, pixel, canvasRows, H, dW, bW, aRows, bRows,
+    status: 'idle', kind: null, idleSince: 0,
     dino: { x: 10, y: 0, vy: 0, facing: 1, walking: false, step: 0, bubble: null, blinkAt: 2, blink: 0, roar: 0, dizzy: 0 },
-    bug: { x: 30, y: 0, vy: 0, facing: -1, walking: false, step: 0, bubble: null, flying: false, ty: 0, wingT: 0, perched: false, spin: 0 },
+    bug: { x: 30, y: 0, vy: 0, facing: -1, walking: false, step: 0, bubble: null, flying: false, wingT: 0, perched: false, spin: 0 },
     ball: null, confetti: [], zs: [], marks: [],
     act: null, nextTalk: 3,
   };
 
-  function say(who, text, secs) { s[who].bubble = { text, until: s.t + (secs || 2.5) }; }
+  function say(who, text, secs) { if (text) s[who].bubble = { text: pick(text), until: s.t + (secs || 2.5) }; }
 
   function walkTo(a, tx, speed, dt) {
     const d = tx - a.x;
@@ -154,7 +200,13 @@ function createScene() {
     if (a.y <= 0) { a.y = 0; a.vy = 0; }
   }
 
+  // The ladybug flies; a sticker that can't walks there instead, hopping if it wants height.
   function flyTo(b, tx, ty, speed, dt) {
+    if (!bFlies) {
+      const done = walkTo(b, tx, speed * 0.7, dt);
+      if (ty > 4 && Math.random() < dt * 1.5) jump(b, 9);
+      return done;
+    }
     b.flying = true; b.perched = false;
     const dx = tx - b.x, dy = ty - b.y;
     if (Math.abs(dx) > 0.2) b.facing = dx > 0 ? 1 : -1;
@@ -167,43 +219,43 @@ function createScene() {
   }
 
   function land(b, dt) {
+    if (!bFlies) return true;
     if (b.y > 0.5) { b.y -= 14 * dt; b.flying = true; return false; }
     b.y = 0; b.flying = false; return true;
   }
 
-  const maxX = () => Math.max(BUG_W + DINO_W, s.w - DINO_W);
-  const headX = () => s.dino.x + (s.dino.facing > 0 ? 6 : -2);
-  const headY = () => (s.dino.facing ? 12 : 12) + s.dino.y;
+  const maxX = () => Math.max(bW + dW, s.w - dW);
+  const maxBX = () => Math.max(0, s.w - bW);
+  const nose = () => s.dino.x + (s.dino.facing > 0 ? 7 : -3);
 
   // ----- acts: short scripted scenes, each returns true when finished -----
 
   const ACTS = {
     wander(a, dt) {
       a.dx = a.dx ?? rand(2, maxX());
-      a.bx = a.bx ?? rand(0, s.w - BUG_W);
+      a.bx = a.bx ?? rand(0, maxBX());
       const d1 = walkTo(s.dino, a.dx, 4, dt);
-      const by = 3 + Math.sin(s.t * 2) * 2;
-      if (s.bug.perched) s.bug.perched = false;
-      const d2 = flyTo(s.bug, a.bx, by, 6, dt);
+      s.bug.perched = false;
+      const d2 = flyTo(s.bug, a.bx, 3 + Math.sin(s.t * 2) * 2, 6, dt);
       return (d1 && d2) || a.t > 8;
     },
     ball(a, dt) {
       if (!s.ball) {
-        s.ball = { x: s.dino.x + DINO_W / 2, y: 6, vx: 0, vy: 0 };
-        a.kicks = 0; a.dir = 1;
-        say('dino', 'catch!', 1.5);
+        s.ball = { x: s.dino.x + dW / 2, y: 6, vx: 0, vy: 0 };
+        a.kicks = 0;
+        say('dino', L.ball.start, 1.5);
       }
       const ball = s.ball;
-      const left = 3, right = Math.max(left + 20, s.w - 14);
+      const left = 3, right = Math.max(left + 20, s.w - bW - 4);
       walkTo(s.dino, left, 8, dt); s.dino.facing = 1;
       flyTo(s.bug, right, 2 + Math.sin(s.t * 3), 10, dt); s.bug.facing = -1;
       if (ball.vx === 0 && ball.vy === 0 && Math.abs(s.dino.x - left) < 0.5) { ball.vx = 14; ball.vy = 18; a.kicks++; }
       ball.vy -= 30 * dt; ball.x += ball.vx * dt; ball.y += ball.vy * dt;
       if (ball.y <= 0) { ball.y = 0; ball.vy = Math.abs(ball.vy) * 0.6; }
-      if (ball.vx > 0 && ball.x >= s.bug.x - 1) { ball.vx = -14; ball.vy = 16; if (Math.random() < 0.4) say('bug', 'boop!', 1.2); }
-      if (ball.vx < 0 && ball.x <= s.dino.x + DINO_W - 2) {
+      if (ball.vx > 0 && ball.x >= s.bug.x - 1) { ball.vx = -14; ball.vy = 16; if (Math.random() < 0.4) say('bug', L.ball.hit, 1.2); if (!bFlies) jump(s.bug, 8); }
+      if (ball.vx < 0 && ball.x <= s.dino.x + dW - 2) {
         a.kicks++;
-        if (a.kicks > 4) { ball.vx = -6; ball.vy = 10; s.dino.dizzy = 1.5; say('dino', 'ow, my nose', 1.8); a.done = true; }
+        if (a.kicks > 4) { ball.vx = -6; ball.vy = 10; s.dino.dizzy = 1.5; say('dino', L.ball.end, 1.8); a.done = true; }
         else { ball.vx = 14; ball.vy = 18; jump(s.dino, 10); }
       }
       if (a.done && a.t > (a.doneAt ??= a.t) + 2) { s.ball = null; return true; }
@@ -214,97 +266,117 @@ function createScene() {
       if (!a.phase) a.phase = 'fly';
       if (a.phase === 'fly') {
         s.dino.walking = false;
-        const tx = s.dino.x + (s.dino.facing > 0 ? 7 : -3);
-        if (flyTo(s.bug, tx, 11, 7, dt)) { a.phase = 'sit'; a.at = a.t; s.bug.perched = true; s.bug.flying = false; say('bug', pick(['comfy', 'nice view', 'hi!']), 1.8); }
+        if (flyTo(s.bug, nose(), 11, 7, dt)) { a.phase = 'sit'; a.at = a.t; s.bug.perched = true; s.bug.flying = false; say('bug', L.perch.sit, 1.8); }
       } else if (a.phase === 'sit') {
-        s.bug.x = s.dino.x + (s.dino.facing > 0 ? 7 : -3); s.bug.y = 11; s.bug.facing = s.dino.facing;
-        if (a.t - a.at > 2.5) { a.phase = 'sneeze'; a.at = a.t; say('dino', 'ah... ah...', 1.2); }
+        s.bug.x = nose(); s.bug.y = 11; s.bug.facing = s.dino.facing;
+        if (a.t - a.at > 2.5) { a.phase = 'sneeze'; a.at = a.t; say('dino', L.perch.pre, 1.2); }
       } else if (a.phase === 'sneeze') {
-        s.bug.x = s.dino.x + (s.dino.facing > 0 ? 7 : -3); s.bug.y = 11;
-        if (a.t - a.at > 1.2) { a.phase = 'blown'; a.at = a.t; say('dino', 'ACHOO!', 1.2); s.dino.roar = 0.6; jump(s.dino, 6); s.bug.perched = false; s.bug.spin = 1.4; say('bug', 'wheeee', 1.4); }
+        s.bug.x = nose(); s.bug.y = 11;
+        if (a.t - a.at > 1.2) { a.phase = 'blown'; a.at = a.t; say('dino', L.perch.sneeze, 1.2); s.dino.roar = 0.6; jump(s.dino, 6); s.bug.perched = false; s.bug.spin = 1.4; say('bug', L.perch.fly, 1.4); }
       } else if (a.phase === 'blown') {
-        flyTo(s.bug, clamp(s.dino.x + s.dino.facing * 25, 0, s.w - BUG_W), 6, 22, dt);
+        flyTo(s.bug, clamp(s.dino.x + s.dino.facing * 25, 0, maxBX()), 6, 22, dt);
         return a.t - a.at > 2;
       }
       return a.t > 15;
     },
     chase(a, dt) {
-      if (!a.tx) { say('bug', 'catch me!', 1.5); a.tx = rand(0, s.w - BUG_W); }
-      if (flyTo(s.bug, a.tx, 2 + Math.abs(Math.sin(s.t * 4)) * 3, 9, dt)) a.tx = rand(0, s.w - BUG_W);
+      if (a.tx === undefined) { say('bug', L.chase.start, 1.5); a.tx = rand(0, maxBX()); }
+      if (flyTo(s.bug, a.tx, 2 + Math.abs(Math.sin(s.t * 4)) * 3, 9, dt)) a.tx = rand(0, maxBX());
       walkTo(s.dino, clamp(s.bug.x - 2, 0, maxX()), 7, dt);
       if (Math.random() < dt * 0.8) jump(s.dino, 9);
-      if (a.t > 6) { s.dino.walking = false; say('dino', pick(['so fast...', 'next time!', 'phew']), 1.8); return true; }
+      if (a.t > 6) { s.dino.walking = false; s.bug.walking = false; say('dino', L.chase.end, 1.8); return true; }
       return false;
     },
     roar(a, dt) {
       if (!a.started) {
         a.started = true;
         s.dino.facing = s.bug.x > s.dino.x ? 1 : -1;
-        s.dino.roar = 1.3; say('dino', 'RAWR!', 1.5);
-        s.bug.spin = 1; say('bug', 'eek!', 1.3);
+        s.dino.roar = 1.3; say('dino', L.scare.a, 1.5);
+        s.bug.spin = 1; say('bug', L.scare.b, 1.3);
+        if (!bFlies) jump(s.bug, 12);
       }
-      flyTo(s.bug, clamp(s.bug.x + (s.bug.x > s.dino.x ? 1 : -1) * 4, 0, s.w - BUG_W), 8, 10, dt);
-      if (a.t > 2.2 && !a.giggle) { a.giggle = true; say('bug', 'hehe, so scary', 1.6); }
+      flyTo(s.bug, clamp(s.bug.x + (s.bug.x > s.dino.x ? 1 : -1) * 4, 0, maxBX()), 8, 10, dt);
+      if (a.t > 2.2 && !a.giggle) { a.giggle = true; say('bug', L.scare.after, 1.6); }
       return a.t > 3.5;
     },
     dance(a, dt) {
-      if (!a.started) { a.started = true; say('dino', 'dance break!', 1.5); }
+      if (!a.started) { a.started = true; say('dino', L.dance, 1.5); }
       s.dino.walking = false;
-      if (Math.floor(a.t * 2) !== a.beat) { a.beat = Math.floor(a.t * 2); jump(s.dino, 7); s.dino.facing *= -1; }
-      flyTo(s.bug, s.dino.x + 6 + Math.cos(s.t * 4) * 9, 7 + Math.sin(s.t * 4) * 3, 14, dt);
-      if (Math.random() < dt * 3) s.marks.push({ x: rand(0, s.w), y: rand(0, CANVAS_ROWS - 2), ch: pick(['♪', '♫']), until: s.t + 0.8 });
+      if (Math.floor(a.t * 2) !== a.beat) {
+        a.beat = Math.floor(a.t * 2); jump(s.dino, 7); s.dino.facing *= -1;
+        if (!bFlies) { jump(s.bug, 7); s.bug.facing *= -1; }
+      }
+      if (bFlies) flyTo(s.bug, s.dino.x + 6 + Math.cos(s.t * 4) * 9, 7 + Math.sin(s.t * 4) * 3, 14, dt);
+      if (Math.random() < dt * 3) s.marks.push({ x: rand(0, s.w), y: rand(0, canvasRows - 2), ch: pick(['♪', '♫']), until: s.t + 0.8 });
       return a.t > 4;
+    },
+    hug(a, dt) {
+      const mid = clamp(s.w / 2 - (dW + bW) / 2, 0, maxX());
+      const d1 = walkTo(s.dino, mid, 6, dt);
+      const d2 = flyTo(s.bug, mid + dW - 1, 2, 7, dt);
+      if (d1 && d2 && !a.hugged) {
+        a.hugged = true; a.at = a.t;
+        s.dino.facing = 1; s.bug.facing = -1;
+        say('dino', L.hug.a, 2); say('bug', L.hug.b, 2);
+      }
+      if (a.hugged && Math.random() < dt * 4) s.marks.push({ x: mid + dW - 2 + rand(-2, 2), y: rand(0, 3), ch: '♥', until: s.t + 0.9, colour: [226, 54, 100] });
+      return (a.hugged && a.t - a.at > 2.5) || a.t > 10;
     },
     // ----- reactions to Claude -----
     busy(a, dt) {
       a.dx = a.dx ?? rand(2, maxX());
       if (walkTo(s.dino, a.dx, 11, dt)) a.dx = rand(2, maxX());
-      flyTo(s.bug, clamp(s.dino.x + (s.dino.facing > 0 ? -6 : 10), 0, s.w - BUG_W), 9 + Math.sin(s.t * 5) * 2, 16, dt);
+      if (bFlies) flyTo(s.bug, clamp(s.dino.x + (s.dino.facing > 0 ? -6 : 10), 0, maxBX()), 9 + Math.sin(s.t * 5) * 2, 16, dt);
+      else { a.bx = a.bx ?? rand(0, maxBX()); if (walkTo(s.bug, a.bx, 9, dt)) a.bx = rand(0, maxBX()); }
       return false;
     },
     attention(a, dt) {
       walkTo(s.dino, 1, 12, dt); if (s.dino.x < 1.5) s.dino.facing = -1;
-      flyTo(s.bug, 13 + Math.sin(s.t * 3) * 3, 9 + Math.cos(s.t * 6) * 3, 16, dt); s.bug.facing = -1;
+      if (bFlies) { flyTo(s.bug, 13 + Math.sin(s.t * 3) * 3, 9 + Math.cos(s.t * 6) * 3, 16, dt); s.bug.facing = -1; }
+      else { walkTo(s.bug, dW + 2, 12, dt); if (Math.abs(s.bug.x - dW - 2) < 0.5) { s.bug.facing = -1; jump(s.bug, 11); } }
       if (s.dino.x < 1.5) jump(s.dino, 13);
       if (!s.dino.bubble || s.dino.bubble.until < s.t) {
-        say('dino', pick(LINES.attention[s.kind] || LINES.attention.other), 3);
-        say('bug', pick(['!!!', 'hey you!', 'over here!']), 3);
+        say('dino', L.attention[s.kind] || L.attention.other, 3);
+        say('bug', L.attention.b, 3);
       }
       return false;
     },
     sleep(a, dt) {
-      walkTo(s.dino, clamp(s.w / 2 - DINO_W / 2, 0, maxX()), 3, dt);
+      walkTo(s.dino, clamp(s.w / 2 - dW / 2, 0, maxX()), 3, dt);
       if (!s.dino.walking) {
         s.dino.sleeping = true;
-        const tx = s.dino.x + 4;
-        if (!s.bug.perched) { if (flyTo(s.bug, tx, 9, 4, dt)) { s.bug.perched = true; s.bug.flying = false; } }
-        else { s.bug.x = tx; s.bug.y = 9; }
-        if (Math.random() < dt * 0.9) s.zs.push({ x: s.dino.x + (s.dino.facing > 0 ? 11 : 1), y: 3, ch: pick(['z', 'Z']), born: s.t });
+        if (bFlies) {
+          const tx = s.dino.x + 4;
+          if (!s.bug.perched) { if (flyTo(s.bug, tx, 9, 4, dt)) { s.bug.perched = true; s.bug.flying = false; } }
+          else { s.bug.x = tx; s.bug.y = 9; }
+        } else if (walkTo(s.bug, clamp(s.dino.x + dW, 0, maxBX()), 3, dt)) s.bug.facing = -1;
+        const zFrom = (x, w, rows) => ({ x: x + w * 0.7, y: canvasRows - rows - 1 });
+        if (Math.random() < dt * 0.9) s.zs.push({ ...zFrom(s.dino.x, dW, pixel ? 4 : aRows), ch: pick(['z', 'Z']), born: s.t });
+        if (!bFlies && Math.random() < dt * 0.6) s.zs.push({ ...zFrom(s.bug.x, bW, bRows), ch: 'z', born: s.t });
       }
       return false;
     },
     party(a, dt) {
       if (!a.started) {
         a.started = true;
-        say('dino', pick(['committed!', 'ship it!', 'git push it!']), 3);
-        say('bug', pick(['yay!', 'woohoo!', 'party!']), 3);
+        say('dino', L.party.a, 3); say('bug', L.party.b, 3);
         for (let i = 0; i < 40; i++) s.confetti.push({ x: rand(0, s.w), y: H + rand(0, 10), vy: -rand(4, 10), c: pick([[245, 166, 35], [226, 54, 54], [108, 194, 74], [80, 160, 255], [200, 120, 255]]) });
       }
       s.dino.walking = false;
-      if (Math.floor(a.t * 2.5) !== a.beat) { a.beat = Math.floor(a.t * 2.5); jump(s.dino, 10); }
-      flyTo(s.bug, s.dino.x + 6 + Math.cos(s.t * 6) * 8, 10 + Math.sin(s.t * 6) * 3, 20, dt);
+      if (Math.floor(a.t * 2.5) !== a.beat) { a.beat = Math.floor(a.t * 2.5); jump(s.dino, 10); if (!bFlies) jump(s.bug, 10); }
+      if (bFlies) flyTo(s.bug, s.dino.x + 6 + Math.cos(s.t * 6) * 8, 10 + Math.sin(s.t * 6) * 3, 20, dt);
       return a.t > 4;
     },
     greet(a, dt) {
-      if (!a.started) { a.started = true; say('bug', pick(['ooh, a new task!', 'new prompt!', 'here we go']), 2.2); say('dino', pick(['let me see', 'on it!', 'yes boss']), 2.2); jump(s.dino, 9); }
+      if (!a.started) { a.started = true; say('bug', L.greet.b, 2.2); say('dino', L.greet.a, 2.2); jump(s.dino, 9); if (!bFlies) jump(s.bug, 9); }
       return a.t > 2;
     },
     finished(a, dt) {
-      if (!a.started) { a.started = true; say('dino', pick(['all done!', 'done and dusted', 'ta-da!']), 2.5); }
-      const tx = s.dino.x + (s.dino.facing > 0 ? 10 : -7);
-      if (flyTo(s.bug, clamp(tx, 0, s.w - BUG_W), 10, 12, dt) && !a.five) {
-        a.five = true; say('bug', 'high five!', 1.8); jump(s.dino, 9);
-        s.marks.push({ x: tx + 2, y: 2, ch: '✦', until: s.t + 0.8 });
+      if (!a.started) { a.started = true; say('dino', L.finished.a, 2.5); }
+      const tx = s.dino.x + (s.dino.facing > 0 ? dW - 4 : -bW + 3);
+      if (flyTo(s.bug, clamp(tx, 0, maxBX()), 10, 12, dt) && !a.five) {
+        a.five = true; say('bug', L.finished.b, 1.8); jump(s.dino, 9); if (!bFlies) jump(s.bug, 9);
+        s.marks.push({ x: clamp(tx + bW / 2, 0, s.w - 1), y: 1, ch: '✦', until: s.t + 0.8 });
       }
       return a.t > 3;
     },
@@ -312,9 +384,13 @@ function createScene() {
 
   function startAct(name) { s.act = { name, t: 0 }; s.dino.sleeping = false; }
 
+  const IDLE = pixel
+    ? [['wander', 0.22], ['perch', 0.16], ['ball', 0.16], ['chase', 0.14], ['roar', 0.12], ['dance', 0.1], ['hug', 0.1]]
+    : [['wander', 0.2], ['ball', 0.24], ['chase', 0.18], ['roar', 0.12], ['dance', 0.13], ['hug', 0.13]];
   function chooseIdleAct() {
-    const r = Math.random();
-    startAct(r < 0.25 ? 'wander' : r < 0.42 ? 'perch' : r < 0.58 ? 'ball' : r < 0.72 ? 'chase' : r < 0.86 ? 'roar' : 'dance');
+    let r = Math.random();
+    for (const [name, p] of IDLE) { if ((r -= p) <= 0) return startAct(name); }
+    startAct('wander');
   }
 
   const mood = () => {
@@ -335,7 +411,7 @@ function createScene() {
         if (was === 'working' && (st === 'done' || st === 'idle')) startAct('finished');
         else if (st === 'working' && (!s.act || !['party', 'greet'].includes(s.act.name))) startAct('busy');
         else if (st === 'blocked') startAct('attention');
-        else if (st === 'error') { s.dino.dizzy = 3; say('dino', pick(['uh oh', 'oops...', 'that broke']), 3); startAct('wander'); }
+        else if (st === 'error') { s.dino.dizzy = 3; say('dino', L.error, 3); startAct('wander'); }
         else if (s.act && ['busy', 'attention'].includes(s.act.name)) s.act = null;
       } else if (kind && kind !== s.kind) s.kind = kind;
     },
@@ -349,26 +425,25 @@ function createScene() {
       dt = Math.min(dt, 0.25);
       s.t += dt;
       const m = mood();
-      // Pick what to do next.
       if (!s.act) {
         if (m === 'busy') startAct('busy');
         else if (m === 'attention') startAct('attention');
         else if (m === 'sleep') startAct('sleep');
         else chooseIdleAct();
       } else if (m === 'sleep' && s.act.name !== 'sleep' && !['party', 'finished', 'greet'].includes(s.act.name)) startAct('sleep');
-      else if (m === 'idle' && s.act.name === 'sleep') { s.act = null; s.dino.sleeping = false; say('dino', '*yawn*', 2); }
+      else if (m === 'idle' && s.act.name === 'sleep') { s.act = null; s.dino.sleeping = false; say('dino', L.wake, 2); }
       if (s.act) {
         s.act.t += dt;
         if (ACTS[s.act.name](s.act, dt)) { s.act = null; s.ball = null; }
       }
       // Chatter while working or idle.
       if ((m === 'busy' || m === 'idle') && s.t > s.nextTalk && !s.dino.bubble && !s.bug.bubble) {
-        const lines = m === 'busy' ? LINES.busy : LINES.idle;
-        if (Math.random() < 0.6) say('dino', pick(lines.dino)); else say('bug', pick(lines.bug));
+        const lines = m === 'busy' ? L.busy : L.idle;
+        if (Math.random() < 0.6) say('dino', lines.a); else say('bug', lines.b);
         s.nextTalk = s.t + rand(m === 'busy' ? 5 : 8, m === 'busy' ? 10 : 16);
       }
-      // Bodies.
       physics(s.dino, dt);
+      if (!bFlies) { s.bug.flying = false; physics(s.bug, dt); }
       for (const a of [s.dino, s.bug]) if (a.bubble && a.bubble.until < s.t) a.bubble = null;
       if (s.dino.blinkAt < s.t) { s.dino.blink = 0.15; s.dino.blinkAt = s.t + rand(2, 6); }
       s.dino.blink = Math.max(0, s.dino.blink - dt);
@@ -376,16 +451,19 @@ function createScene() {
       s.dino.dizzy = Math.max(0, s.dino.dizzy - dt);
       s.bug.spin = Math.max(0, s.bug.spin - dt);
       if (s.bug.spin > 0) s.bug.facing = Math.floor(s.t * 12) % 2 ? 1 : -1;
-      if (!s.bug.flying && !s.bug.perched && s.bug.y > 0) s.bug.flying = true;
-      if (s.bug.flying && !s.act) land(s.bug, dt);
+      if (bFlies) {
+        if (!s.bug.flying && !s.bug.perched && s.bug.y > 0) s.bug.flying = true;
+        if (s.bug.flying && !s.act) land(s.bug, dt);
+      }
       s.bug.wingT += dt;
       for (const c of s.confetti) { c.y += c.vy * dt; c.x += Math.sin(s.t * 5 + c.y) * dt * 3; }
       s.confetti = s.confetti.filter(c => c.y > -1);
       s.zs = s.zs.filter(z => s.t - z.born < 2.5);
       s.marks = s.marks.filter(mk => mk.until > s.t);
       s.dino.x = clamp(s.dino.x, 0, maxX());
-      s.bug.x = clamp(s.bug.x, 0, Math.max(0, s.w - BUG_W));
-      s.bug.y = clamp(s.bug.y, 0, H - 8);
+      s.bug.x = clamp(s.bug.x, 0, maxBX());
+      s.bug.y = clamp(s.bug.y, 0, H - bRows * 2);
+      s.dino.y = clamp(s.dino.y, 0, H - aRows * 2);
     },
     render(w) {
       s.w = Math.max(30, w);
@@ -398,44 +476,47 @@ function createScene() {
 // ---------- drawing ----------
 
 function draw(s) {
-  const w = s.w;
-  // Pixel canvas: null = transparent.
+  const w = s.w, H = s.H, rows = s.canvasRows;
   const px = Array.from({ length: H }, () => new Array(w).fill(null));
   const put = (x, y, c) => { x = Math.round(x); y = Math.round(y); if (x >= 0 && x < w && y >= 0 && y < H && c) px[y][x] = c; };
-  const blit = (rows, x0, bottomY) => {
-    const top = Math.round(bottomY) - rows.length + 1;
-    rows.forEach((row, j) => row.split('').forEach((ch, i) => { if (ch !== '.') put(x0 + i, top + j, PALETTE[ch]); }));
+  const blit = (sprite, x0, bottomY) => {
+    const top = Math.round(bottomY) - sprite.length + 1;
+    sprite.forEach((row, j) => row.split('').forEach((ch, i) => { if (ch !== '.') put(x0 + i, top + j, PALETTE[ch]); }));
   };
 
-  const d = s.dino;
-  const legs = d.sleeping ? 'lie' : d.y > 0.5 ? 'tuck' : d.walking ? (Math.floor(d.step) % 2 ? 'walkA' : 'walkB') : 'stand';
-  blit(dinoSprite({ facing: d.facing, legs, blink: d.blink > 0, sleep: d.sleeping, roar: d.roar > 0, dizzy: d.dizzy > 0 }), Math.round(d.x), H - 1 - d.y);
-
-  const b = s.bug;
-  const flying = b.flying && !b.perched;
-  blit(bugSprite({ facing: b.facing, flying, wing: Math.floor(b.wingT * 14) % 2, walking: b.walking, step: Math.floor(b.wingT * 6) % 2, sleep: d.sleeping && b.perched }),
-    Math.round(b.x), H - 1 - b.y);
+  const d = s.dino, b = s.bug;
+  const images = [];
+  if (s.pixel) {
+    const legs = d.sleeping ? 'lie' : d.y > 0.5 ? 'tuck' : d.walking ? (Math.floor(d.step) % 2 ? 'walkA' : 'walkB') : 'stand';
+    blit(dinoSprite({ facing: d.facing, legs, blink: d.blink > 0, sleep: d.sleeping, roar: d.roar > 0, dizzy: d.dizzy > 0 }), Math.round(d.x), H - 1 - d.y);
+    const flying = b.flying && !b.perched;
+    blit(bugSprite({ facing: b.facing, flying, wing: Math.floor(b.wingT * 14) % 2, walking: b.walking, step: Math.floor(b.wingT * 6) % 2, sleep: d.sleeping && b.perched }),
+      Math.round(b.x), H - 1 - b.y);
+  } else {
+    // Stickers: a little bob while walking, drawn by the panel as images.
+    const bob = a => (a.walking && a.y <= 0 ? Math.abs(Math.sin(a.step * Math.PI)) * 1 : 0);
+    images.push({ who: 'a', flip: d.facing < 0, x: d.x, y: d.y + bob(d) });
+    images.push({ who: 'b', flip: b.facing < 0, x: b.x, y: b.y + bob(b) });
+  }
 
   if (s.ball) { const bx = Math.round(s.ball.x), by = H - 1 - Math.round(s.ball.y); put(bx, by, PALETTE.O); put(bx + 1, by, PALETTE.O); put(bx, by - 1, PALETTE.O); put(bx + 1, by - 1, PALETTE.O); }
   for (const c of s.confetti) put(c.x, H - 1 - c.y, c.c);
 
-  // Text overlays inside the canvas: dizzy stars, z's, music notes.
+  // Text inside the canvas: dizzy stars, z's, notes, hearts, the attention mark.
   const overlay = new Map();
   const text = (col, row, str, colour) => { [...str].forEach((ch, i) => overlay.set(row * 10000 + col + i, { ch, colour })); };
-  if (d.dizzy > 0) text(Math.round(d.x) + (d.facing > 0 ? 8 : 2), CANVAS_ROWS - 7, Math.floor(s.t * 6) % 2 ? '*' : '+', [245, 166, 35]);
-  for (const z of s.zs) { const age = s.t - z.born; text(Math.round(z.x + age * 1.5), Math.max(0, Math.round(CANVAS_ROWS - 6 - age * 1.6)), z.ch, [150, 150, 170]); }
-  for (const mk of s.marks) text(Math.round(mk.x), Math.round(mk.y), mk.ch, [200, 120, 255]);
-  if (s.act && s.act.name === 'attention' && Math.floor(s.t * 3) % 2) {
-    text(Math.round(d.x) + (d.facing > 0 ? 9 : 2), Math.max(0, CANVAS_ROWS - 7 - Math.round(d.y / 2)), '!', [226, 54, 54]);
-  }
+  const headRow = Math.max(0, rows - s.aRows - 1 - Math.round(d.y / 2));
+  if (d.dizzy > 0) text(Math.round(d.x) + Math.round(s.dW / 2), headRow, Math.floor(s.t * 6) % 2 ? '*' : '+', [245, 166, 35]);
+  for (const z of s.zs) { const age = s.t - z.born; text(Math.round(z.x + age * 1.5), Math.max(0, Math.round(z.y - age * 1.6)), z.ch, [150, 150, 170]); }
+  for (const mk of s.marks) text(Math.round(mk.x), Math.round(mk.y), mk.ch, mk.colour || [200, 120, 255]);
+  if (s.act && s.act.name === 'attention' && Math.floor(s.t * 3) % 2) text(Math.round(d.x) + Math.round(s.dW / 2), headRow, '!', [226, 54, 54]);
 
   const fg = c => `\x1b[38;2;${c[0]};${c[1]};${c[2]}m`;
   const bg = c => `\x1b[48;2;${c[0]};${c[1]};${c[2]}m`;
   const RESET = '\x1b[0m';
 
   const lines = bubbleRows(s, w);
-
-  for (let row = 0; row < CANVAS_ROWS; row++) {
+  for (let row = 0; row < rows; row++) {
     let line = '';
     for (let col = 0; col < w; col++) {
       const o = overlay.get(row * 10000 + col);
@@ -448,25 +529,27 @@ function draw(s) {
     }
     lines.push(line);
   }
-  // Ground with a few tufts of grass.
   let ground = '';
   for (let col = 0; col < w; col++) ground += (col * 7) % 23 === 3 ? '\x1b[38;2;108;194;74mʷ' + RESET : '\x1b[90m▔' + RESET;
   lines.push(ground);
+  lines.images = images;   // for stickers: where to place each image
+  lines.canvasTop = 3;     // the canvas starts below the three bubble rows
   return lines;
-
 }
 
 // Speech bubbles: three rows (a rounded cap, the text, a cap with a tail pointing at the
 // speaker), bold white text on a dark fill. Both buddies can talk at once: the second
 // bubble moves aside when they would overlap.
 const BUBBLE = { dino: [46, 125, 50], bug: [198, 40, 40] };
+const BUBBLE_STICKERS = { dino: [196, 66, 120], bug: [36, 110, 60] };
 
 function bubbleRows(s, w) {
-  const cells = [0, 1, 2].map(() => new Array(w).fill(null)); // null = blank
+  const cells = [0, 1, 2].map(() => new Array(w).fill(null));
   const placed = [];
+  const colours = s.pixel ? BUBBLE : BUBBLE_STICKERS;
   const speakers = [
-    { a: s.dino, spriteW: DINO_W, colour: BUBBLE.dino },
-    { a: s.bug, spriteW: BUG_W, colour: BUBBLE.bug },
+    { a: s.dino, spriteW: s.dW, colour: colours.dino },
+    { a: s.bug, spriteW: s.bW, colour: colours.bug },
   ].filter(x => x.a.bubble);
 
   for (const sp of speakers) {
@@ -487,7 +570,6 @@ function bubbleRows(s, w) {
       cells[1][start + i] = { ch: chars[i], fg: [255, 255, 255], bg: sp.colour, bold: true };
       cells[2][start + i] = { ch: '▀', fg: sp.colour };
     }
-    // Round the corners, and point the tail at the speaker.
     cells[0][start] = { ch: '▗', fg: sp.colour };
     cells[0][start + len - 1] = { ch: '▖', fg: sp.colour };
     cells[2][start] = { ch: '▝', fg: sp.colour };
@@ -505,4 +587,4 @@ function bubbleRows(s, w) {
   }).join(''));
 }
 
-module.exports = { createScene, dinoSprite, bugSprite, PALETTE, CANVAS_ROWS };
+module.exports = { createScene, dinoSprite, bugSprite, PALETTE };
