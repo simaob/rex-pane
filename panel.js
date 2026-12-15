@@ -341,7 +341,8 @@ function section(out, title, extra) {
 
 function usageLines(w) {
   const u = usage.readUsage();
-  if (!u) return [];
+  const acct = usage.accountText(usage.readAccount());
+  if (!u) return acct ? [C.head + C.bold + 'CLAUDE PLAN' + C.reset, C.grey + trunc(acct, w) + C.reset, ''] : [];
   const colour = { high: '\x1b[31m', mid: C.yellow, low: C.green, none: C.grey };
   const line = (label, win, withDay) => {
     if (!win) return null;
@@ -353,6 +354,7 @@ function usageLines(w) {
   };
   return [
     C.head + C.bold + 'CLAUDE PLAN' + C.reset + C.grey + '  updated ' + usage.ago(u.at) + C.reset,
+    acct ? C.grey + trunc(acct, w) + C.reset : null,
     line('5h', u.five, false),
     line('7d', u.week, true),
     C.grey + '─'.repeat(Math.min(w, 60)) + C.reset,

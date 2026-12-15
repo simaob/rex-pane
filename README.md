@@ -4,6 +4,7 @@ A side panel for [Claude Code](https://claude.com/claude-code) sessions running 
 
 ```
  CLAUDE PLAN  updated just now
+ you@example.com · Example Ltd · Team plan
  5h ██░░░░░░░░  18%  resets in 3h 31m (14:10)
  7d █░░░░░░░░░   6%  resets in 3d 2h (Fri 18 Dec 12:00)
  ────────────────────────────────────────────────────────────
@@ -32,7 +33,7 @@ A side panel for [Claude Code](https://claude.com/claude-code) sessions running 
  ● uncommitted  ✓ committed · q close
 ```
 
-- **Claude plan**: how much of the 5-hour window and the weekly limit you've used, and when each resets. The bar turns yellow from 50% and red from 80%. It's the same in every panel.
+- **Claude plan**: the account Claude Code is logged in with (email, organization and plan), and how much of the 5-hour window and the weekly limit you've used, and when each resets. The bar turns yellow from 50% and red from 80%. It's the same in every panel.
 - **Title**: the `/rename` name if the session has one, then Claude's own title for it.
 - **Session**: start time, how long it has run, prompts, last activity, context and output tokens, and the model.
 - **Topic and latest prompt**: your first prompt and your most recent one.
@@ -48,7 +49,9 @@ A side panel for [Claude Code](https://claude.com/claude-code) sessions running 
 
 ## Plan usage in the menu bar
 
-With [SwiftBar](https://swiftbar.app) installed, the menu bar shows `5h 18% · 7d 6%`, in yellow or red as you near a limit. Click it for the reset times. It updates every 30 seconds.
+With [SwiftBar](https://swiftbar.app) installed, the menu bar shows an orange starburst and `5h 18% · 7d 6%`, in yellow or red as you near a limit. Click it for the account and the reset times. It updates every 30 seconds.
+
+The icon is `swiftbar/claude-icon.png`, drawn by `node swiftbar/make-icon.js` (no dependencies). Change the colour or the rays there and run it again.
 
 ## Install
 
@@ -89,7 +92,7 @@ To use another key, change `shift+cmd+i` in `config/init.lua` and run `./install
 - `rex-panel.sh hook-start` runs when a Claude session starts. It writes the session's transcript path and working directory to `~/.claude/rex-panel/state/<block>.json`, keyed by the Rex pane (`$REX_BLOCK`), and opens the panel if the pane is wide enough. Outside Rex it does nothing.
 - `panel.js <block>` reads that state file and the transcript (`~/.claude/projects/…/<session>.jsonl`) incrementally, and redraws once a second when something changed. It runs `git` in each repository the session edited or committed to, to check which edited files still have changes.
 - **Commits** come from the transcript, not from `git log` alone: the panel finds each `git commit` the session ran, reads the subject from the command (`-m` or a heredoc) and looks for a commit with that subject made after the call. A commit with no subject in its command is matched by time instead. That keeps other sessions' commits to the same repository out. It follows `cd` and `git -C` in the command, so commits to another repository count too, shown with that repository's name.
-- **Plan usage**: Claude Code sends the 5-hour and weekly usage (`rate_limits`) to the status line each time it updates it. `statusline.sh` saves the latest to `~/.claude/rex-panel/usage.json`, from whichever session updated last, since they all share the account's limits. `usage.js` reads it for the panel and the menu bar, and falls back to ccstatusline's cache (`~/.cache/ccstatusline/usage*.json`) when that is newer. When a window's reset time has passed, it shows 0% until fresh figures arrive. `node usage.js` prints what it has.
+- **Plan usage**: Claude Code sends the 5-hour and weekly usage (`rate_limits`) to the status line each time it updates it. `statusline.sh` saves them to `~/.claude/rex-panel/usage.json`; all sessions share the account's limits. Idle sessions refresh their status line too, with the figures from their last reply, so the figures are dated by the session's last transcript write and older ones never replace newer ones. `usage.js` reads it for the panel and the menu bar, and falls back to ccstatusline's cache (`~/.cache/ccstatusline/usage*.json`) when that is newer. When a window's reset time has passed, it shows 0% until fresh figures arrive. The account comes from `oauthAccount` in `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`), which holds no tokens. `node usage.js` prints both.
 - `rex-panel.sh hook-end` closes the panel when Claude exits (but not on `/clear`). The panel also closes itself if the Claude pane disappears.
 - `rex-panel.sh toggle <block>` is what the key runs. It works from the Claude pane, the panel, or another pane in the same tab.
 

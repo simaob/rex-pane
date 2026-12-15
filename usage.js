@@ -35,7 +35,7 @@ function fromStatusLine() {
     const r = u.rate_limits || {};
     return {
       source: 'Claude Code',
-      at: toMs(u.captured_at),
+      at: toMs(u.observed_at || u.captured_at),
       five: r.five_hour ? windowOf(r.five_hour.used_percentage, r.five_hour.resets_at) : null,
       week: r.seven_day ? windowOf(r.seven_day.used_percentage, r.seven_day.resets_at) : null,
     };
@@ -57,6 +57,36 @@ function fromCcstatusline() {
       week: windowOf(u.weeklyUsage, u.weeklyResetAt),
     };
   } catch { return null; }
+}
+
+// The account Claude Code is logged in with: email, organisation and plan, from
+// ~/.claude.json (no tokens there; those live in the keychain). Cached by mtime.
+let accountCache = { mtime: 0, value: null };
+function readAccount() {
+  const dir = process.env.CLAUDE_CONFIG_DIR || os.homedir();
+  const file = path.join(dir, '.claude.json');
+  try {
+    const m = fs.statSync(file).mtimeMs;
+    if (m === accountCache.mtime) return accountCache.value;
+    const a = JSON.parse(fs.readFileSync(file, 'utf8')).oauthAccount || null;
+    const plans = { claude_team: 'Team', claude_enterprise: 'Enterprise', claude_max: 'Max', claude_pro: 'Pro' };
+    const type = a && a.organizationType;
+    accountCache = {
+      mtime: m,
+      value: a && {
+        email: a.emailAddress || null,
+        org: a.organizationName || null,
+        plan: type ? plans[type] || type.replace(/^claude_/, '').replace(/^./, ch => ch.toUpperCase()) : null,
+      },
+    };
+    return accountCache.value;
+  } catch { return null; }
+}
+
+function accountText(a) {
+  if (!a) return null;
+  const parts = [a.email, a.org, a.plan && a.plan + ' plan'].filter(Boolean);
+  return parts.length ? parts.join(' · ') : null;
 }
 
 function readUsage() {
@@ -100,18 +130,33 @@ function resetText(w, withDay) {
 
 function level(pct) { return pct == null ? 'none' : pct >= 80 ? 'high' : pct >= 50 ? 'mid' : 'low'; }
 
+let iconCache;
+function icon() {
+  if (iconCache === undefined) {
+    try {
+      const b64 = fs.readFileSync(path.join(__dirname, 'swiftbar/claude-icon.png')).toString('base64');
+      iconCache = ' image=' + b64 + ' width=16 height=16';
+    } catch { iconCache = ' sfimage=asterisk'; }
+  }
+  return iconCache;
+}
+
 function swiftbar() {
   const u = readUsage();
+  const acct = accountText(readAccount());
   if (!u) {
-    console.log('Claude –');
+    console.log('–  |' + icon());
+    console.log('---');
+    if (acct) console.log(acct);
     console.log('---');
     console.log('No usage yet: it appears once a Claude Code session updates its status line.');
     return;
   }
   const worst = Math.max(u.five && u.five.pct || 0, u.week && u.week.pct || 0);
-  const color = { high: ' | color=#e5484d', mid: ' | color=#f5a524', low: '', none: '' }[level(worst)];
-  console.log('5h ' + pctText(u.five) + ' · 7d ' + pctText(u.week) + color);
+  const color = { high: ' color=#e5484d', mid: ' color=#f5a524', low: '', none: '' }[level(worst)];
+  console.log('5h ' + pctText(u.five) + ' · 7d ' + pctText(u.week) + ' |' + icon() + color);
   console.log('---');
+  if (acct) { console.log(acct); console.log('---'); }
   console.log('5-hour window: ' + pctText(u.five) + ' used');
   if (resetText(u.five)) console.log(resetText(u.five) + ' | color=gray size=12');
   console.log('Weekly: ' + pctText(u.week) + ' used');
@@ -121,9 +166,9 @@ function swiftbar() {
   console.log('Refresh | refresh=true');
 }
 
-module.exports = { readUsage, pctText, resetText, level, ago };
+module.exports = { readUsage, readAccount, accountText, pctText, resetText, level, ago };
 
 if (require.main === module) {
   if (process.argv.includes('--swiftbar')) swiftbar();
-  else console.log(JSON.stringify(readUsage(), null, 2));
+  else console.log(JSON.stringify({ account: readAccount(), usage: readUsage() }, null, 2));
 }
