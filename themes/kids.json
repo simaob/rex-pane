@@ -12,6 +12,7 @@
     "H": "#f8f5ee",
     "J": "#4a72a8",
     "K": "#2b2220",
+    "L": "#8cc8f5",
     "M": "#b8424a",
     "N": "#ef8c9c",
     "O": "#f3ecdc",
@@ -55,7 +56,55 @@
       "....OO....OO....",
       "...NNNN..NNNN...",
       "...nnnn..nnnn..."
-    ]
+    ],
+    "faces": {
+      "from": 5,
+      "cross": [
+        "KKKSSSSSSSSSSKKK",
+        "KKSEESSSSSSEESKK",
+        "KKSSSESSSSESSSKK",
+        "KKSCSEESSEESCSKK",
+        "KKSSSSSSSSSSSSKK",
+        "KKKSSSSMMSSSSKKK",
+        "KKK.SSMSSMSS.KKK"
+      ],
+      "shout": [
+        "KKKSSSSSSSSSSKKK",
+        "KKSEESSSSSSEESKK",
+        "KKSSSESSSSESSSKK",
+        "KKSCSEESSEESCSKK",
+        "KKSSSSMMMMSSSSKK",
+        "KKKSSSMEEMSSSKKK",
+        "KKK.SSSMMSSS.KKK"
+      ],
+      "sad": [
+        "KKKSSSSSSSSSSKKK",
+        "KKSSSEESSEESSSKK",
+        "KKSSESSSSSSESSKK",
+        "KKSCSEESSEESCSKK",
+        "KKSLSSSSSSSSSSKK",
+        "KKKSSSSMMSSSSKKK",
+        "KKK.SSMSSMSS.KKK"
+      ],
+      "surprised": [
+        "KKKSSSSSSSSSSKKK",
+        "KKSSEESSSSEESSKK",
+        "KKSSSSSSSSSSSSKK",
+        "KKSSEWSSSSEWSSKK",
+        "KKSCEESSSSEESCKK",
+        "KKKSSSSMMSSSSKKK",
+        "KKK.SSSMMSSS.KKK"
+      ],
+      "sleepy": [
+        "KKKSSSSSSSSSSKKK",
+        "KKSSSSSSSSSSSSKK",
+        "KKSSSSSSSSSSSSKK",
+        "KKSCEEESSEEECSKK",
+        "KKSSSSSSSSSSSSKK",
+        "KKKSSSSSSSSSSKKK",
+        "KKK.SSSMMSSS.KKK"
+      ]
+    }
   },
   "b": {
     "name": "little brother",
@@ -82,7 +131,55 @@
       "....SS..SS....",
       "....OO..OO....",
       "...hhhh.hhhh.."
-    ]
+    ],
+    "faces": {
+      "from": 3,
+      "cross": [
+        ".YBSSSSSSSSBY.",
+        "SSSBBSSSSBBSSS",
+        "SSSSSSSSSSSSSS",
+        "SSBBSSSSSSBBSS",
+        ".SCSSSSSSSSCS.",
+        ".SSSSSMMSSSSS.",
+        "..SSSMSSMSSS.."
+      ],
+      "shout": [
+        ".YBSSSSSSSSBY.",
+        "SSSBBSSSSBBSSS",
+        "SSBWSSSSSSBWSS",
+        "SSBBSSSSSSBBSS",
+        ".SCSSSMMSSSCS.",
+        ".SSSSMBBMSSSS.",
+        "..SSSSMMSSSS.."
+      ],
+      "sad": [
+        ".YSSBBSSBBSSY.",
+        "SSBSSSSSSSSBSS",
+        "SSBWSSSSSSBWSS",
+        "SSBBSSSSSSBBSS",
+        ".SLSSSSSSSSCS.",
+        ".SSSSSMMSSSSS.",
+        "..SSSMSSMSSS.."
+      ],
+      "surprised": [
+        ".YSBBSSSSBBSY.",
+        "SSSSSSSSSSSSSS",
+        "SSBWSSSSSSBWSS",
+        "SSBBSSSSSSBBSS",
+        ".SCSSSSSSSSCS.",
+        ".SSSSSMMSSSSS.",
+        "..SSSSMMSSSS.."
+      ],
+      "sleepy": [
+        ".YSSSSSSSSSSY.",
+        "SSSSSSSSSSSSSS",
+        "SSSSSSSSSSSSSS",
+        "SBBBSSSSSSBBBS",
+        ".SCSSSSSSSSCS.",
+        ".SSSSSMMSSSSS.",
+        "..SSSSSSSSSS.."
+      ]
+    }
   },
   "bubbles": {
     "dino": "#c44278",

@@ -587,8 +587,10 @@ function draw(s) {
     // Drawn buddies: mirrored to face the other way, and a one-pixel hop while walking.
     const bob = a => (a.walking && a.y <= 0 && Math.floor(a.step) % 2 ? 1 : 0);
     const pal = s.theme.palette;
-    da = blit(d.facing < 0 ? mirror(s.theme.a.rows) : s.theme.a.rows, Math.round(d.x), H - 1 - Math.round(d.y + bob(d)), pal);
-    ba = blit(b.facing < 0 ? mirror(s.theme.b.rows) : s.theme.b.rows, Math.round(b.x), H - 1 - Math.round(b.y + bob(b)), pal);
+    const face = a => (a.bubble ? faceFor(a.bubble.text) : d.sleeping ? 'sleepy' : d.dizzy > 0 ? 'sad' : 'happy');
+    const da0 = withFace(s.theme.a, face(d)), ba0 = withFace(s.theme.b, face(b));
+    da = blit(d.facing < 0 ? mirror(da0) : da0, Math.round(d.x), H - 1 - Math.round(d.y + bob(d)), pal);
+    ba = blit(b.facing < 0 ? mirror(ba0) : ba0, Math.round(b.x), H - 1 - Math.round(b.y + bob(b)), pal);
   }
   if (christmas) { santaHat(put, da, d.facing); santaHat(put, ba, b.facing); }
 
@@ -627,6 +629,37 @@ function draw(s) {
   else for (let col = 0; col < w; col++) ground += (col * 7) % 23 === 3 ? '\x1b[38;2;108;194;74mʷ' + RESET : '\x1b[90m▔' + RESET;
   lines.push(ground);
   return lines;
+}
+
+// ---------- faces ----------
+// A drawn theme can give each buddy faces: { from: row, cross: [rows], ... }, rows that
+// replace the sprite's from row onwards. While a buddy talks, its words pick the face;
+// otherwise it looks sleepy asleep, sad after an error, and happy (the sprite itself).
+// Faces: happy, cross, shout, sad, surprised, sleepy.
+
+function faceFor(text) {
+  const t = text.toLowerCase();
+  if (/goal|yay|woo|hooray|ho ho|merry|presents|party|high five|all done|dance/.test(t)) return 'happy';
+  if (/zz|yawn|sleepy|\bnap/.test(t)) return 'sleepy';
+  if (/oops|uh oh|\bow\b|ouch|not fair|broke|so fast|next time|phew|bored/.test(t)) return 'sad';
+  if (/[A-Z]{2,}/.test(text)) return 'shout';
+  if (/hmph|stop|mine|give it back|make me|liar|pants on fire|tattletale|rude|naughty|copying|nuh-uh|am not|is too|are too|does not|does too|turn|cheating|first|telling|too little|snore|older|jealous|finders|my ball|even read|can too|^no\b/.test(t)) return 'cross';
+  if (/\?|ooh|whoa|wow|psst|need|question|look|eek|boo\b/.test(t)) return 'surprised';
+  return 'happy';
+}
+
+const faceCache = new WeakMap();
+function withFace(spec, face) {
+  const faces = spec.faces;
+  if (!faces || !faces[face]) return spec.rows;
+  let byFace = faceCache.get(spec);
+  if (!byFace) faceCache.set(spec, (byFace = {}));
+  if (!byFace[face]) {
+    const rows = spec.rows.slice();
+    faces[face].forEach((r, i) => { rows[faces.from + i] = r; });
+    byFace[face] = rows;
+  }
+  return byFace[face];
 }
 
 // ---------- Christmas ----------
@@ -726,4 +759,4 @@ function bubbleRows(s, w) {
   }).join(''));
 }
 
-module.exports = { createScene, dinoSprite, bugSprite, PALETTE };
+module.exports = { createScene, dinoSprite, bugSprite, PALETTE, faceFor };
