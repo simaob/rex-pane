@@ -47,6 +47,8 @@ A side panel for [Claude Code](https://claude.com/claude-code) sessions running 
 
 A pixel-art dinosaur and ladybug, drawn with half-block characters in full colour, act out what Claude is doing:
 
+![The dinosaur and the ladybug, the dinosaur saying "hmm, interesting" while Claude works](docs/buddies.svg)
+
 - **Claude is working**: the dino paces about and the ladybug buzzes around it, with the odd remark ("on it!", "beep boop", "coffee?") in a speech bubble: bold white text on dark green for the dino and dark red for the ladybug, with a tail pointing at whoever is talking.
 - **Claude needs you** (a permission, a question or a login): both run to the edge next to Claude, jump and call out ("psst! Claude needs a yes", "Claude has a question!") with a flashing `!`.
 - **A turn finishes**: "all done!" and a high five.
@@ -57,6 +59,8 @@ A pixel-art dinosaur and ladybug, drawn with half-block characters in full colou
 - **Idle for 5 minutes**: they fall asleep, the ladybug on the dino's back, z's floating up.
 
 ### Christmas
+
+![The kids in Santa hats next to a little tree, in the snow: "Santa likes me more" / "no, ME!"](docs/christmas.svg)
 
 From 1 December to 6 January the buddies dress up: Santa hats, falling snow, a little decorated tree and snow on the ground, red and green confetti for commits ("merry commit-mas!"), and festive lines and squabbles ("Santa likes me more" / "no, ME!"). `REX_PANEL_SEASON=christmas` turns it on any day, `REX_PANEL_SEASON=none` turns it off.
 
@@ -70,9 +74,13 @@ node make-theme.js kids first.png second.png        # --height 26 --colours 12 b
 
 It resizes them (with macOS `sips`), removes a solid background and a white sticker border, shrinks them to 26 pixels tall and reduces them to 12 colours, into `~/.claude/rex-panel/themes/kids.json`. An automatic draft blurs faces at this size, so touch up the eyes and mouth by hand in the file: a few pixels make the difference. Themes in `~/.claude/rex-panel/themes/` stay on this machine (pictures of people can be personal); put one in this repository's `themes/` folder to take it with you.
 
+![The kids theme: a big sister and her little brother bickering, "STOP IT" / "stop copying me!"](docs/kids.svg)
+
 The repository comes with one: `kids`, a big sister and her little brother (two years younger, so a head shorter), drawn by hand. She laughs a lot; he never lets go of his football. They bicker like siblings: whose turn it is, who had the ball first, who Claude likes more.
 
 Press <kbd>t</kbd> in any panel to switch theme; every panel follows, and new panels start with it (the choice is in `~/.claude/rex-panel/buddies-theme`). Drawn buddies don't fly, so they hop instead, and they have their own lines and games: ball, chase, "boo!", hugs and dance parties. A theme can set its own `"lines"` (same keys as `LINES.drawn` in `buddies.js`) and bubble colours (`"bubbles": { "dino": "#c44278", "bug": "#246e3c" }`, for the first and second buddy).
+
+The pictures in this README are drawn by the scene itself: `node docs/make-art.js` runs it with seeded random numbers, stops on a chosen moment and saves the frame as an SVG. Run it again after changing the buddies.
 
 They need a pane at least 24 rows tall (taller themes need more). Press <kbd>b</kbd> in the panel to hide or show them. They read Claude's state from Rex (`rex block call program_status`, which Claude Code reports with the Program Status protocol, OSC 7501) once a second, and animate at 10 frames a second, redrawing only the lines that change.
 
