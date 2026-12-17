@@ -146,6 +146,10 @@ function icon() {
 // strength; the secondary lines get a grey that stays legible (light,dark mode).
 const READ = ' | refresh=true';
 const DIM = ' | refresh=true color=#5c5c5c,#b4b4b4 size=12';
+// A window's line in the menu, amber or red as it nears its limit. Darker shades
+// in light mode, where the menu bar's amber would be too pale to read.
+const LINE = { high: ' color=#c62a2f,#ff6166', mid: ' color=#a35200,#f5a524', low: '', none: '' };
+const lineFor = w => READ + LINE[level(w && w.pct)];
 
 function swiftbar() {
   const u = readUsage();
@@ -163,9 +167,9 @@ function swiftbar() {
   console.log('5h ' + pctText(u.five) + ' · 7d ' + pctText(u.week) + ' |' + icon() + color);
   console.log('---');
   if (acct) { console.log(acct + READ); console.log('---'); }
-  console.log('5-hour window: ' + pctText(u.five) + ' used' + READ);
+  console.log('5-hour window: ' + pctText(u.five) + ' used' + lineFor(u.five));
   if (resetText(u.five)) console.log(resetText(u.five) + DIM);
-  console.log('Weekly: ' + pctText(u.week) + ' used' + READ);
+  console.log('Weekly: ' + pctText(u.week) + ' used' + lineFor(u.week));
   if (resetText(u.week, true)) console.log(resetText(u.week, true) + DIM);
   console.log('---');
   console.log('Updated ' + ago(u.at) + ' from ' + u.source + DIM.replace('size=12', 'size=11'));
