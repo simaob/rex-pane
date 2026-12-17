@@ -141,28 +141,34 @@ function icon() {
   return iconCache;
 }
 
+// SwiftBar draws a line with no action as disabled, faded to light grey. Every
+// line that is only there to be read refreshes on click, so it is drawn at full
+// strength; the secondary lines get a grey that stays legible (light,dark mode).
+const READ = ' | refresh=true';
+const DIM = ' | refresh=true color=#5c5c5c,#b4b4b4 size=12';
+
 function swiftbar() {
   const u = readUsage();
   const acct = accountText(readAccount());
   if (!u) {
     console.log('–  |' + icon());
     console.log('---');
-    if (acct) console.log(acct);
+    if (acct) console.log(acct + READ);
     console.log('---');
-    console.log('No usage yet: it appears once a Claude Code session updates its status line.');
+    console.log('No usage yet: it appears once a Claude Code session updates its status line.' + READ);
     return;
   }
   const worst = Math.max(u.five && u.five.pct || 0, u.week && u.week.pct || 0);
   const color = { high: ' color=#e5484d', mid: ' color=#f5a524', low: '', none: '' }[level(worst)];
   console.log('5h ' + pctText(u.five) + ' · 7d ' + pctText(u.week) + ' |' + icon() + color);
   console.log('---');
-  if (acct) { console.log(acct); console.log('---'); }
-  console.log('5-hour window: ' + pctText(u.five) + ' used');
-  if (resetText(u.five)) console.log(resetText(u.five) + ' | color=gray size=12');
-  console.log('Weekly: ' + pctText(u.week) + ' used');
-  if (resetText(u.week, true)) console.log(resetText(u.week, true) + ' | color=gray size=12');
+  if (acct) { console.log(acct + READ); console.log('---'); }
+  console.log('5-hour window: ' + pctText(u.five) + ' used' + READ);
+  if (resetText(u.five)) console.log(resetText(u.five) + DIM);
+  console.log('Weekly: ' + pctText(u.week) + ' used' + READ);
+  if (resetText(u.week, true)) console.log(resetText(u.week, true) + DIM);
   console.log('---');
-  console.log('Updated ' + ago(u.at) + ' from ' + u.source + ' | color=gray size=11');
+  console.log('Updated ' + ago(u.at) + ' from ' + u.source + DIM.replace('size=12', 'size=11'));
   console.log('Refresh | refresh=true');
 }
 
