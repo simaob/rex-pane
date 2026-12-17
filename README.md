@@ -64,6 +64,26 @@ A pixel-art dinosaur and ladybug, drawn with half-block characters in full colou
 
 From 1 December to 6 January the buddies dress up: Santa hats, falling snow, a little decorated tree and snow on the ground, red and green confetti for commits ("merry commit-mas!"), and festive lines and squabbles ("Santa likes me more" / "no, ME!"). `REX_PANEL_SEASON=christmas` turns it on any day, `REX_PANEL_SEASON=none` turns it off.
 
+### School pickup
+
+On the machines where you turn it on, at 17:50 on work days (Monday to Friday) it's time to go and pick the kids up from school:
+
+- a window with the kids on it says so, and stays until you click "On my way!" (or for 10 minutes);
+- with SwiftBar, a red "🎒 School pickup" sits in the menu bar until 18:20;
+- a macOS notification comes too, if Script Editor may post notifications (System Settings → Notifications) and no Focus holds it back;
+- in the panel, until 18:20, the buddies drop what they're doing once a minute to run to the middle and nag ("time to pick us up!" / "come get us!").
+
+A launchd job does the first three, so they come whether or not a Claude session is open; if the Mac was asleep at 17:50 they come on wakIt's off unless the machine has `~/.claude/rex-panel/pickup` (kept out of the repo), with the time and, optionally, the Claude account it's for, so it only runs while Claude Code is logged in with that account (say, only on the work laptop):
+
+```
+17:50
+account you@example.com
+```
+
+`off` instead of the time turns it off. Run `./install.sh` after creating the file or changing the time, so the launchd job is added or moves. `node pickup.js --describe` says whether it's on here and why not, and `node pickup.js --test` sends it all now. The window's icon is `pickup-icon.png`, drawn from the kids theme by `node pickup.js --icon`.
+
+ds theme by `node pickup.js --icon`.
+
 ### Drawn themes
 
 You can swap the dinosaur and the ladybug for two buddies of your own, drawn in the same pixel art. A theme is one JSON file: a palette and a character map per buddy, one character per pixel (two pixels per text row), `.` for none. Make a first draft from two pictures (stickers, drawings, photos on a plain background):
@@ -115,11 +135,12 @@ git clone <this repo> ~/Dev/rex-pane
 
 The script:
 
-1. links `panel.js`, `rex-panel.sh`, `usage.js` and `statusline.sh` into `~/.claude/rex-panel/`, so a `git pull` updates the installed panel;
+1. links `panel.js`, `rex-panel.sh`, `usage.js`, `statusline.sh` and `pickup.js` into `~/.claude/rex-panel/`, so a `git pull` updates the installed panel;
 2. adds a SessionStart and a SessionEnd hook to `~/.claude/settings.json` (from `config/claude-settings.json`), and, if you have Zellij, the hooks that follow Claude's state (from `config/claude-settings-zellij.json`);
 3. wraps your status line: `statusLine.command` becomes `statusline.sh`, which saves the plan usage and then runs your own command (kept in `~/.claude/rex-panel/statusline-inner`), so the status line looks the same;
 4. if you have Rex, adds the `claude_panel` action and its key to Rex's `init.lua` (from `config/init.lua`, between `-- >>> rex-pane` and `-- <<< rex-pane`), then reloads the Rex config. With `--zellij-key`, it also adds the key to Zellij's `config.kdl` (from `config/zellij.kdl`, between the same markers);
-5. if SwiftBar is installed, links `swiftbar/claude-usage.30s.sh` into its plugin folder (setting the folder to `~/.config/swiftbar/plugins` if SwiftBar has none yet).
+5. if SwiftBar is installed, links `swiftbar/claude-usage.30s.sh` into its plugin folder (setting the folder to `~/.config/swiftbar/plugins` if SwiftBar has none yet);
+6. on macOS, if `~/.claude/rex-panel/pickup` turns the school pickup reminder on, adds it as a launchd job (`~/Library/LaunchAgents/com.rex-pane.pickup.plist`).
 
 If your Homebrew belongs to another account, `--with-swiftbar` can't install SwiftBar. Install it from that account (`brew install --cask swiftbar`) or download it from [swiftbar.app](https://swiftbar.app) into `~/Applications`, then run `./install.sh` again.
 

@@ -9,6 +9,8 @@
 
 'use strict';
 
+const { isPickupTime } = require('./pickup.js');
+
 // ---------- sprites (pixel art, one character per pixel) ----------
 
 const PALETTE = {
@@ -125,6 +127,8 @@ const LINES = {
       ['you snore', 'I do NOT snore', 'like a tractor', 'rude!'],
     ],
     huff: ['hmph!'],
+    pickup: { a: ['school run time!', 'go get the kids!', 'pickup time!'],
+              b: ['the kids are waiting!', 'grab your keys!', 'go go go!'] },
   },
   drawn: {
     busy: { a: ['working hard!', 'thinking...', 'so many files', 'beep boop', 'almost there', 'hmm...'],
@@ -151,6 +155,8 @@ const LINES = {
       ['stop copying me', 'stop copying me!', 'STOP IT', 'STOP IT!'],
     ],
     huff: ['hmph!'],
+    pickup: { a: ['time to pick us up!', 'school is over!', 'come and get us!'],
+              b: ['come get us!', 'hurry!', "I'm hungry!"] },
   },
 };
 
@@ -226,7 +232,7 @@ function createScene(theme) {
     dino: { x: 10, y: 0, vy: 0, facing: 1, walking: false, step: 0, bubble: null, blinkAt: 2, blink: 0, roar: 0, dizzy: 0 },
     bug: { x: 30, y: 0, vy: 0, facing: -1, walking: false, step: 0, bubble: null, flying: false, wingT: 0, perched: false, spin: 0 },
     ball: null, confetti: [], zs: [], marks: [], season, snow: [],
-    act: null, nextTalk: 3,
+    act: null, nextTalk: 3, nextPickup: 0, pickupCheckAt: 0, pickupNow: false,
   };
 
   function say(who, text, secs) { if (text) s[who].bubble = { text: pick(text), until: s.t + (secs || 2.5) }; }
@@ -404,6 +410,23 @@ function createScene(theme) {
       if (a.hugged && Math.random() < dt * 4) s.marks.push({ x: mid + dW - 2 + rand(-2, 2), y: rand(0, 3), ch: '♥', until: s.t + 0.9, colour: [226, 54, 100] });
       return (a.hugged && a.t - a.at > 2.5) || a.t > 10;
     },
+    pickup(a, dt) {
+      // School pickup time: they run to the middle, face you and jump, a line each.
+      const mid = clamp(centre() - (dW + bW) / 2 - 1, 0, maxX());
+      const d1 = walkTo(s.dino, mid, 12, dt);
+      const d2 = bFlies ? flyTo(s.bug, clamp(mid + dW + 1, 0, maxBX()), 6 + Math.sin(s.t * 5) * 2, 14, dt)
+        : walkTo(s.bug, clamp(mid + dW + 1, 0, maxBX()), 12, dt);
+      if (d1) s.dino.facing = 1;
+      if (d2 && !bFlies) s.bug.facing = -1;
+      a.i = a.i || 0;
+      if (a.t >= a.i * 2.2 && a.i < 4) {
+        const who = a.i % 2 ? 'bug' : 'dino';
+        say(who, a.i % 2 ? L.pickup.b : L.pickup.a, 2);
+        jump(s[who], 11);
+        a.i++;
+      }
+      return a.t > 9;
+    },
     // ----- reactions to Claude -----
     busy(a, dt) {
       a.dx = a.dx ?? rand(2, maxX());
@@ -508,12 +531,18 @@ function createScene(theme) {
       dt = Math.min(dt, 0.25);
       s.t += dt;
       const m = mood();
+      // School pickup: the nag every minute or so, unless Claude needs you more.
+      if (s.t >= s.pickupCheckAt) { s.pickupCheckAt = s.t + 5; s.pickupNow = isPickupTime(); }
+      if (s.pickupNow && s.t >= s.nextPickup && m !== 'attention'
+          && (!s.act || !['party', 'finished', 'greet', 'pickup'].includes(s.act.name))) {
+        startAct('pickup'); s.nextPickup = s.t + 60;
+      }
       if (!s.act) {
         if (m === 'busy') startAct('busy');
         else if (m === 'attention') startAct('attention');
         else if (m === 'sleep') startAct('sleep');
         else chooseIdleAct();
-      } else if (m === 'sleep' && s.act.name !== 'sleep' && !['party', 'finished', 'greet'].includes(s.act.name)) startAct('sleep');
+      } else if (m === 'sleep' && s.act.name !== 'sleep' && !['party', 'finished', 'greet', 'pickup'].includes(s.act.name)) startAct('sleep');
       else if (m === 'idle' && s.act.name === 'sleep') { s.act = null; s.dino.sleeping = false; say('dino', L.wake, 2); }
       if (s.act) {
         s.act.t += dt;
@@ -646,7 +675,7 @@ function faceFor(text) {
   const t = text.toLowerCase();
   if (/goal|yay|woo|hooray|ho ho|merry|presents|party|high five|all done|dance/.test(t)) return 'happy';
   if (/zz|yawn|sleepy|\bnap/.test(t)) return 'sleepy';
-  if (/oops|uh oh|\bow\b|ouch|not fair|broke|so fast|next time|phew|bored/.test(t)) return 'sad';
+  if (/oops|uh oh|\bow\b|ouch|not fair|broke|so fast|next time|phew|bored|hungry/.test(t)) return 'sad';
   if (/[A-Z]{2,}/.test(text)) return 'shout';
   if (/hmph|stop|mine|give it back|make me|liar|pants on fire|tattletale|rude|naughty|copying|nuh-uh|am not|is too|are too|does not|does too|turn|cheating|first|telling|too little|snore|older|jealous|finders|my ball|even read|can too|^no\b/.test(t)) return 'cross';
   if (/\?|ooh|whoa|wow|psst|need|question|look|eek|boo\b/.test(t)) return 'surprised';

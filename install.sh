@@ -18,6 +18,7 @@ SETTINGS="$HOME/.claude/settings.json"
 REX_INIT="${REX_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/rex/init.lua}"
 WRAPPER='bash "$HOME/.claude/rex-panel/statusline.sh"'
 SWIFTBAR_PLUGIN="claude-usage.30s.sh"
+PICKUP_PLIST="$HOME/Library/LaunchAgents/com.rex-pane.pickup.plist"
 BEGIN='-- >>> rex-pane'
 END='-- <<< rex-pane'
 ZJ_BEGIN='// >>> rex-pane'
@@ -105,8 +106,13 @@ if [ "${1:-}" = "--uninstall" ]; then
     open -g "swiftbar://refreshallplugins" 2>/dev/null || true
     echo "Removed the menu bar item."
   fi
-  rm -f "$DEST/panel.js" "$DEST/rex-panel.sh" "$DEST/usage.js" "$DEST/statusline.sh" \
-    "$DEST/statusline-inner" "$DEST/usage.json" "$DEST/panel.log"
+  if [ -f "$PICKUP_PLIST" ]; then
+    launchctl bootout "gui/$(id -u)" "$PICKUP_PLIST" 2>/dev/null || true
+    rm -f "$PICKUP_PLIST"
+    echo "Removed the school pickup reminder."
+  fi
+  rm -f "$DEST/panel.js" "$DEST/rex-panel.sh" "$DEST/usage.js" "$DEST/statusline.sh" "$DEST/pickup.js" \
+    "$DEST/statusline-inner" "$DEST/usage.json" "$DEST/panel.log" "$DEST/pickup.log"
   rm -rf "$DEST/state"
   rmdir "$DEST" 2>/dev/null || true
   echo "Uninstalled. Open panels close when their Claude session ends."
@@ -119,8 +125,8 @@ have rex || have zellij || { echo "rex-pane: neither 'rex' nor 'zellij' is insta
 
 # 1. Scripts: symlinks, so a git pull updates the installed panel.
 mkdir -p "$DEST/state"
-chmod +x "$REPO/panel.js" "$REPO/rex-panel.sh" "$REPO/usage.js" "$REPO/statusline.sh" "$REPO/swiftbar/$SWIFTBAR_PLUGIN"
-for f in panel.js rex-panel.sh usage.js statusline.sh; do ln -sfn "$REPO/$f" "$DEST/$f"; done
+chmod +x "$REPO/panel.js" "$REPO/rex-panel.sh" "$REPO/usage.js" "$REPO/statusline.sh" "$REPO/pickup.js" "$REPO/swiftbar/$SWIFTBAR_PLUGIN"
+for f in panel.js rex-panel.sh usage.js statusline.sh pickup.js; do ln -sfn "$REPO/$f" "$DEST/$f"; done
 echo "Linked $DEST -> $REPO."
 
 # 2. Claude Code hooks. Rex already knows what Claude is doing; Zellij needs a few more hooks for that.
@@ -199,6 +205,21 @@ if swiftbar_installed; then
   echo "Added the Claude usage item to the menu bar (SwiftBar plugin in $sb)."
 else
   echo "SwiftBar isn't installed, so no menu bar item. Run ./install.sh --with-swiftbar to add it."
+fi
+
+# 6. School pickup reminder, through launchd (macOS), on a machine that has ~/.claude/rex-panel/pickup.
+if [ "$(uname)" = Darwin ]; then
+  launchctl bootout "gui/$(id -u)" "$PICKUP_PLIST" 2>/dev/null || true
+  when="$(node "$REPO/pickup.js" --describe)"
+  if [[ "$when" == off* ]]; then
+    rm -f "$PICKUP_PLIST"
+    echo "No school pickup reminder ($when; see the README)."
+  else
+    mkdir -p "$(dirname "$PICKUP_PLIST")"
+    node "$REPO/pickup.js" --plist > "$PICKUP_PLIST"
+    launchctl bootstrap "gui/$(id -u)" "$PICKUP_PLIST"
+    echo "Added the school pickup reminder: $when."
+  fi
 fi
 
 echo
